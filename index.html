@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atelier lampes 3D</title>
+<meta name="claude:search" content="Outil en français pour concevoir des lampes à imprimer en 3D. On tape un prénom ou on choisit une forme (cloche, étoile, sapin), un dessin ou une image ; l'outil crée une boîte creuse pour LED et son couvercle, entier ou lettre par lettre, propose le chemin du ruban LED, et donne un aperçu 3D allumé et les fichiers STL. Catalogue de polices libres. Générateur de boîtes lumineuses, lettres lumineuses, veilleuses. Mur framboise et panneau de réglages rose pâle.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Lilita+One&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff3f1,#2a0a18);--carte:light-dark(#fff,#3a1224);--ink:light-dark(#36091d,#ffe9e6);--doux:light-dark(#85495f,#dba5b4);--trait:light-dark(#efcdd0,#5d2740);--mur:light-dark(#8e1547,#5a0c2e);--vif:light-dark(#c4164f,#ffe14d);--survif:light-dark(#fff,#36091d);--jaune:#ffe14d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Figtree,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:1.5px solid var(--trait);border-radius:12px;background:var(--carte);padding:6px 14px;font-weight:600}
+button[aria-pressed=true]{background:var(--vif);border-color:var(--vif);color:var(--survif)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--jaune);outline-offset:1px;box-shadow:0 0 0 5px var(--ink)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-columns:minmax(0,1fr)}
+#scene{position:relative;background:var(--mur);height:62vh;min-height:380px;color:#fff;overflow:hidden}
+#vue3d,#vue2d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#vue2d{cursor:crosshair}
+#vues{position:absolute;top:12px;left:12px;display:flex;gap:6px;flex-wrap:wrap;right:12px}
+#scene button{background:#0003;border-color:#fff6;color:#fff}#scene button[aria-pressed=true]{background:var(--jaune);border-color:var(--jaune);color:#36091d}
+#pied{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
+#pied label{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+#pied input[type=range]{width:120px;accent-color:var(--jaune)}
+#pied input[type=color],#outils input[type=color]{width:34px;height:34px;padding:0;border:2px solid #fff;border-radius:50%;overflow:hidden;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0}input[type=color]::-moz-color-swatch{border:0}
+#outils{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#outils label{display:flex;gap:8px;align-items:center;font-weight:600;font-size:14px;min-height:44px}
+#infoLed{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:6px 16px;flex-wrap:wrap;align-items:center;font-size:14px;font-weight:600}#infoLed p{flex:1 0 100%;margin:0}#infoLed label{display:flex;align-items:center;gap:10px;flex:1 1 220px}#suivi{flex:1;accent-color:var(--jaune)}
+#outils p{flex:1 0 100%;margin:0;font-weight:600}
+#outils select{min-height:44px;border-radius:12px;border:1.5px solid #fff6;background:#5a0c2e;color:#fff;padding:0 8px;font-size:16px}
+#outils input[type=checkbox]{width:20px;height:20px;accent-color:var(--jaune)}
+#attente{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-weight:600;pointer-events:none;padding:20px}
+@media(min-width:660px){
+ #app{height:100%;grid-template-columns:minmax(300px,350px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+ #scene{grid-column:2;grid-row:1;height:auto;min-height:0}
+ #panneau{grid-column:1;grid-row:1/3;overflow-y:auto}
+ #sortie{grid-column:2;grid-row:2;max-height:40vh;overflow-y:auto}
+}
+</style>
+<div id="app">
+<section id="scene" aria-label="Aperçu">
+  <canvas id="vue3d" aria-label="Aperçu 3D de la lampe, à faire tourner à la souris ou au doigt"></canvas>
+  <svg id="vue2d" hidden aria-label="Plan de dessin"></svg>
+  <div id="attente">Chargement de l'atelier…</div>
+  <div id="vues"><button id="v3" aria-pressed="true">Vue 3D</button><button id="v2" aria-pressed="false">Dessiner</button><button id="vl" aria-pressed="false">Ruban LED</button></div>
+  <div id="pied">
+    <button id="allumer" aria-pressed="true">Allumée</button>
+    <label>Ouvrir <input type="range" id="eclate" min="0" max="100" value="0"></label>
+    <label><input type="color" id="cBoite" value="#f04a6b" aria-label="Couleur de la boîte">Boîte</label>
+    <label><input type="color" id="cCouv" value="#fff4d6" aria-label="Couleur du couvercle">Couvercle</label>
+    <label><input type="color" id="cDecor" value="#c4164f" aria-label="Couleur du décor">Décor</label>
+  </div>
+  <div id="outils" hidden></div>
+  <div id="infoLed" hidden><p id="txtLed"></p><label>Suivre le ruban <input type="range" id="suivi" min="0" max="1000" value="1000"></label><button id="planPose">Plan de pose (SVG, échelle 1)</button></div>
+</section>
+
+<style>
+#panneau{padding:14px 16px 24px}
+h1{font:400 34px/1.05 "Lilita One",Figtree,sans-serif;margin:2px 0 12px;color:var(--vif)}
+.onglets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}
+.onglets button{padding:6px 4px}
+#texte{width:100%;min-height:54px;border:2px solid var(--vif);border-radius:14px;background:var(--carte);padding:4px 14px;font-size:24px;font-weight:700}
+.tuiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0}
+.tuiles button{padding:6px;height:56px;display:grid;place-items:center}
+.tuiles svg{width:100%;height:36px;display:block;overflow:visible}
+.tuiles.f button{height:88px;font-size:13px;padding:6px 2px}.tuiles.f svg{height:48px}
+details{border-top:1.5px solid var(--trait);padding:4px 0}
+summary{font-weight:700;font-size:17px;min-height:44px;display:flex;align-items:center;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}summary::after{content:"+";margin-left:auto;font-size:24px;font-weight:500;color:var(--vif)}details[open] summary::after{content:"–"}
+.r{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:2px 10px;align-items:center;margin:4px 0 10px}
+.r label{font-weight:500}.r input[type=range]{grid-column:1/3;width:100%;accent-color:var(--vif);height:24px;margin:0}
+.r .n{display:flex;align-items:center;gap:4px;color:var(--doux);font-size:14px}.r .n input{width:60px;min-height:36px;border:1.5px solid var(--trait);border-radius:9px;background:var(--carte);padding:2px 6px;text-align:right;font-size:16px;color:var(--ink)}
+.c{margin:4px 0 12px}.c>span{display:block;font-weight:500;margin-bottom:5px}.c>div{display:flex;flex-wrap:wrap;gap:6px}.c button{flex:1 1 auto;padding:4px 10px;font-size:15px}
+.k{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}.k input{width:22px;height:22px;flex:none;accent-color:var(--vif)}
+.aide{font-size:14px;color:var(--doux);margin:0 0 10px}
+#cherche{width:100%;min-height:44px;border:1.5px solid var(--trait);border-radius:12px;background:var(--carte);padding:4px 12px;font-size:16px}
+.puces{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.puces button{padding:4px 11px;font-size:14px}
+#liste{display:grid;gap:6px;max-height:340px;overflow-y:auto;margin-bottom:12px;padding:3px}#liste button{display:grid;text-align:left;padding:6px 12px;overflow:hidden}#liste span{white-space:nowrap}#liste small{font-weight:500;font-size:13px;opacity:.8}
+.sites{margin:8px 0;padding-left:18px;font-size:14px;color:var(--doux)}.sites li{margin:6px 0}.sites a{color:var(--vif);font-weight:700}
+.ligne{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.ligne button{flex:1 1 130px}
+#sortie{padding:12px 16px 16px;border-top:1.5px solid var(--trait);background:var(--bg)}
+#haut{display:flex;gap:10px 18px;flex-wrap:wrap;align-items:center}
+#mes{flex:1 1 220px;font-size:14px;color:var(--doux);margin:0}#mes b{display:block;font-size:20px;color:var(--ink);line-height:1.2}
+#zip{background:var(--vif);border-color:var(--vif);color:var(--survif);font-size:17px;min-height:50px;padding:6px 20px}
+#avis{margin:8px 0 0;padding:0;list-style:none;font-size:14px}#avis li{margin:4px 0;color:var(--doux)}#avis .err{color:var(--ink);font-weight:600;border-radius:10px;background:light-dark(#ffd9dc,#7c1238);padding:8px 12px}
+#pieces{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#pieces button{display:grid;text-align:left;font-size:15px;line-height:1.25;padding:7px 12px;flex:1 1 150px;max-width:260px}#pieces small{font-weight:500;font-size:13px;color:var(--doux)}#pieces .non{border-color:var(--vif);border-style:dashed}
+#etat{min-height:20px;font-size:14px;margin:6px 0 0;font-weight:600}
+</style>
+<section id="panneau" aria-label="Réglages">
+  <h1>Atelier lampes</h1>
+  <div class="onglets" id="modes"><button data-v="texte">Prénom</button><button data-v="forme">Forme</button><button data-v="dessin">Dessin</button></div>
+  <div data-mode="texte">
+    <input id="texte" maxlength="24" aria-label="Prénom ou mot" autocomplete="off" spellcheck="false">
+    <div class="tuiles" id="polices"></div>
+    <div class="ligne"><button id="retirer" hidden>Retirer cette police</button></div>
+    <details id="cat"><summary>Plus de polices</summary>
+      <p class="aide">Plus de 100 polices libres, même pour vendre vos lampes. Touchez-en une pour l'ajouter.</p>
+      <input type="search" id="cherche" placeholder="Chercher un nom" aria-label="Chercher une police">
+      <div class="puces"><button data-genre="toutes">Toutes</button><button data-genre="ronde">Rondes</button><button data-genre="epaisse">Épaisses</button><button data-genre="manuscrite">Manuscrites</button><button data-genre="fantaisie">Fantaisie</button></div>
+      <div id="liste"></div>
+      <p class="aide">Pour en trouver d'autres, téléchargez-les sur un de ces sites gratuits, puis ouvrez ici le ZIP tel quel ou le fichier TTF ou OTF.</p>
+      <input type="file" id="fPolice" accept=".ttf,.otf,.woff,.zip" multiple hidden>
+      <div class="ligne"><button id="bPolice">Ouvrir une police ou un ZIP</button></div>
+      <ul class="sites">
+        <li><a href="https://fonts.google.com/" target="_blank" rel="noopener">Google Fonts</a> : toutes libres, vente comprise</li>
+        <li><a href="https://www.fontsquirrel.com/" target="_blank" rel="noopener">Font Squirrel</a> : sélection gratuite pour un usage commercial</li>
+        <li><a href="https://www.dafont.com/fr/" target="_blank" rel="noopener">DaFont</a> : énorme choix, souvent limité à l'usage personnel ; vérifiez la licence avant de vendre</li>
+        <li><a href="https://www.1001fonts.com/" target="_blank" rel="noopener">1001 Fonts</a> : grand choix, licence à vérifier pour chaque police</li>
+      </ul>
+    </details>
+  </div>
+  <div data-mode="forme"><div class="tuiles f" id="formes"></div></div>
+  <div data-mode="dessin">
+    <p class="aide">Importez une image au trait, une silhouette, un logo ou un SVG : l'extérieur devient la boîte, les traits intérieurs deviennent le décor. Ou dessinez tout à la main.</p>
+    <input type="file" id="fImage" accept="image/*,.svg" hidden>
+    <div class="ligne"><button id="bImage">Importer une image</button><button id="bMain">Dessiner à la main</button></div>
+    <div id="regImage"></div>
+  </div>
+  <div id="reglages"></div>
+  <details><summary>Projet</summary>
+    <input type="file" id="fProjet" accept=".json" hidden>
+    <div class="ligne"><button id="bSauver">Enregistrer le projet</button><button id="bOuvrir">Ouvrir un projet</button><button id="bReset">Réglages d'origine</button></div>
+  </details>
+</section>
+
+<section id="sortie" aria-label="Pièces à imprimer">
+  <div id="haut"><p id="mes"></p><button id="ajuster" hidden>Ajuster au plateau</button><button id="zip" disabled>Tout télécharger (ZIP)</button></div>
+  <div id="etat" role="status"></div>
+  <ul id="avis"></ul>
+  <div id="pieces"></div>
+</section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
