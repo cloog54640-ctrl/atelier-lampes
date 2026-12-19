@@ -30,6 +30,8 @@ button:disabled{opacity:.45;cursor:default}
 #vues{position:absolute;top:12px;left:12px;display:flex;gap:6px;flex-wrap:wrap;right:12px}
 #scene button{background:#0003;border-color:#fff6;color:#fff}#scene button[aria-pressed=true]{background:var(--jaune);border-color:var(--jaune);color:#36091d}
 #pied{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
+#aidePose{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px}#aidePose p{flex:1 0 100%;margin:0;font-size:14px;font-weight:600}#aidePose button{font-size:14px;padding:4px 12px}
+#pied.pose>:not(#aidePose){display:none}
 #pied label{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
 #pied input[type=range]{width:120px;accent-color:var(--jaune)}
 #pied input[type=color],#outils input[type=color]{width:34px;height:34px;padding:0;border:2px solid #fff;border-radius:50%;overflow:hidden;background:none;cursor:pointer}
@@ -55,6 +57,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
   <div id="attente">Chargement de l'atelier…</div>
   <div id="vues"><button id="v3" aria-pressed="true">Vue 3D</button><button id="v2" aria-pressed="false">Dessiner</button><button id="vl" aria-pressed="false">Ruban LED</button></div>
   <div id="pied">
+    <div id="aidePose" hidden><p>Touchez la boîte là où vous voulez le trou. Glissez à côté pour tourner la lampe, ou glissez l'anneau jaune pour ajuster.</p><button data-vue="dessous">Dessous</button><button data-vue="dos">Dos</button><button data-vue="gauche">Gauche</button><button data-vue="droite">Droite</button><button data-vue="dessus">Dessus</button><button data-vue="face">Face</button><button data-fin>Terminé</button></div>
+    <button id="poser" aria-pressed="false">Placer le câble</button>
     <button id="allumer" aria-pressed="true">Allumée</button>
     <label>Ouvrir <input type="range" id="eclate" min="0" max="100" value="0"></label>
     <label><input type="color" id="cBoite" value="#f04a6b" aria-label="Couleur de la boîte">Boîte</label>

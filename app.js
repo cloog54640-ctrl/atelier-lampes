@@ -64,9 +64,9 @@ const SECTIONS = [
   ['Câble et fixation', true, [
     ['c', 'cable', 'Sortie du câble', [['debut', 'Au départ du ruban (1re lettre)'], ['bas', 'Au plus bas'], ['arriere', 'À l\'arrière'], ['gauche', 'À gauche'], ['droite', 'À droite'], ['manuel', 'Placer moi-même'], ['non', 'Aucune']]],
     ['c', 'cableFace', 'Le câble sort', [['cote', 'Par le côté'], ['dos', 'Par le dos']], S => S.cable === 'manuel'],
-    ['b', 'placer', 'Choisir l\'emplacement sur le plan', S => S.cable === 'manuel'],
+    ['b', 'placer', 'Placer le trou sur la lampe en 3D', S => S.cable === 'manuel'],
     ['r', 'cableD', 'Diamètre du trou', 2, 15, .5, 'mm', S => S.cable !== 'non'],
-    ['r', 'cableZ', 'Hauteur du trou au-dessus du fond', 0, 100, .5, 'mm', S => !['non', 'arriere'].includes(S.cable) && !(S.cable === 'manuel' && S.cableFace === 'dos')],
+    ['r', 'cableZ', 'Hauteur du trou au-dessus du fond', 0, 100, .1, 'mm', S => !['non', 'arriere'].includes(S.cable) && !(S.cable === 'manuel' && S.cableFace === 'dos')],
     ['c', 'accroche', 'Accroches murales au dos', [['0', 'Aucune'], ['1', 'Une'], ['2', 'Deux']]]]],
   ['Imprimante', false, [
     ['c', 'plateau', 'Plateau', [['330x320x325', 'Bambu Lab A2L, 330 × 320'], ['180x180x180', '180 × 180'], ['220x220x250', '220 × 220'], ['235x235x250', '235 × 235'], ['250x210x210', '250 × 210'], ['256x256x256', '256 × 256'], ['300x300x300', '300 × 300'], ['350x350x350', '350 × 350']]],
@@ -130,7 +130,7 @@ function regler(k, v) {
     S.passL = S.passForme === 'rect' ? l : S.passForme === 'carre' ? Math.max(l, h) : Math.ceil(Math.hypot(l, h)); S.passH = h;
   }
   if (k === 'passForme') return regler('rubanEp', S.rubanEp);
-  if (k === 'cable' && v === 'manuel' || k === 'cableFace') setTimeout(placer);
+  if (k === 'cable' && v === 'manuel') setTimeout(() => poser3d(true));
   if (k === 'seuil' || k === 'inverse') retracer();
   afficher(); demander(); memoriser();
 }
@@ -152,7 +152,7 @@ $('panneau').addEventListener('change', e => { const k = e.target.id; if (NUM.in
 $('panneau').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.c) regler(b.dataset.c, b.dataset.c === 'ruban' ? +b.dataset.v : b.dataset.v);
-  else if (b.id === 'placer') placer();
+  else if (b.id === 'placer') poser3d(true);
   else if (b.dataset.police) { choisirPolice(b.dataset.police); }
   else if (b.dataset.cat) ajouterCatalogue(b.dataset.cat);
   else if (b.dataset.genre) { genre = b.dataset.genre; listeCatalogue(); }
@@ -305,7 +305,7 @@ function calculer() {
     if (/abort|memory|unreachable|out of bounds/i.test(String(e)) && !relance) { relance = true; demarrer().then(calculer); return; }
     r = { pieces: [], alertes: [['err', 'Cette combinaison de réglages ne donne pas de pièce valide. Modifiez le dernier réglage.']] };
   }
-  relance = false; R = r; resultats(); scene3d(); plan(); recadrer = false;
+  relance = false; R = r; resultats(); scene3d(); plan(); bilanTrou(); recadrer = false;
 }
 const fr = (n, d = 0) => n.toLocaleString('fr-FR', { maximumFractionDigits: d });
 function resultats() {
@@ -351,6 +351,91 @@ rendu.setPixelRatio(Math.min(2, devicePixelRatio)); rendu.outputEncoding = THREE
 const orb = new THREE.OrbitControls(cam, $('vue3d')), amb = new THREE.HemisphereLight(0xffffff, 0xc08090, .75), sol = new THREE.DirectionalLight(0xffffff, .75), groupe = new THREE.Group();
 sol.position.set(-.5, .9, 1); cam.add(new THREE.PointLight(0xffffff, .15)); sc.add(amb, sol, cam, groupe);
 let taille = 0, halo = null, led = null;
+/* ---------- Trou de câble posé en 3D ---------- */
+let pose3d = false, cible = null, repere = null, prise = null, demande = null, trouReel = null;
+const rayon = new THREE.Raycaster(), lampe = cam.children[0];
+/** Volume plein et invisible de la boîte : on vise dessus, sans être gêné par les trous déjà percés. */
+function volumePlein() {
+  const A = p => p.reduce((s, q, i) => { const o = p[(i || p.length) - 1]; return s + o[0] * q[1] - q[0] * o[1]; }, 0), V = p => p.map(q => new THREE.Vector2(...q));
+  const pleins = R.contour.filter(p => A(p) > 0).map(p => [p, new THREE.Shape(V(p))]);
+  for (const t of R.contour.filter(p => A(p) < 0)) { const h = pleins.filter(([p]) => dansPoly(p, ...t[0])).sort((a, b) => A(a[0]) - A(b[0]))[0]; if (h) h[1].holes.push(new THREE.Path(V(t))); }
+  return new THREE.Mesh(new THREE.ExtrudeGeometry(pleins.map(p => p[1]), { depth: S.prof, bevelEnabled: false }), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+}
+function viser(e) {
+  if (!cible) return null;
+  const b = $('vue3d').getBoundingClientRect();
+  rayon.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), cam);
+  cible.position.copy(groupe.position); cible.updateMatrixWorld();
+  const h = rayon.intersectObject(cible)[0]; if (!h) return null;
+  const p = h.point.clone().sub(groupe.position), n = h.face.normal;
+  return { p, n: n.clone(), face: n.z < -.7 ? 'dos' : n.z > .7 ? 'devant' : 'cote' };
+}
+function anneau(p, n) {
+  if (!repere) { repere = new THREE.Group(); for (const [c, t, o] of [['#36091d', .2, 1], ['#ffe14d', .12, 2]]) { const m = new THREE.Mesh(new THREE.TorusGeometry(1, t, 10, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).convertSRGBToLinear(), depthTest: false, transparent: true })); m.renderOrder = o; repere.add(m); } sc.add(repere); }
+  repere.visible = true; repere.position.copy(p).add(groupe.position); repere.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.clone().normalize()); repere.scale.setScalar(S.cableD / 2 + 1);
+}
+/** Replace l'anneau sur le trou réellement percé. */
+function montrerTrou() {
+  if (repere) repere.visible = false; trouReel = null;
+  if (!pose3d || !R?.fil || S.cable === 'non') return;
+  const f = R.fil;
+  if (f.q) anneau(new THREE.Vector3(f.p[0], f.p[1], f.z), new THREE.Vector3(f.p[0] - f.q[0], f.p[1] - f.q[1], 0)); else anneau(new THREE.Vector3(f.p[0], f.p[1], 0), new THREE.Vector3(0, 0, -1));
+  trouReel = repere.position.clone();
+}
+function poserIci(v) {
+  if (v.face === 'devant') { dire('Le câble ne peut pas sortir par la façade. Touchez un côté ou le dos.'); montrerTrou(); voir(); return; }
+  const t = T(), r = S.cableD / 2;
+  S.cables = { ...S.cables, [cleDecor()]: [(v.p.x - t.x) / t.e, -(v.p.y - t.y) / t.e].map(n => Math.round(n * 1000) / 1000) };
+  S.cable = 'manuel'; S.cableFace = v.face;
+  if (v.face === 'cote') S.cableZ = Math.round(Math.max(0, v.p.z - S.fond - r - .2) * 10) / 10;
+  demande = v.p.clone(); afficher(); memoriser(); dire('Perçage…'); clearTimeout(tCalc); tCalc = setTimeout(calculer, 20);
+}
+function bilanTrou() {
+  if (!demande || !R?.fil) { demande = null; return; }
+  const f = R.fil, d = demande, e = Math.hypot(f.p[0] - d.x, f.p[1] - d.y), h = f.q ? f.z - d.z : 0; demande = null;
+  if (f.q && Math.abs(h - 0) > .6) { S.cableZ = Math.max(0, Math.round((f.z - S.fond - S.cableD / 2 - .2) * 10) / 10); afficher(); memoriser(); }
+  dire((f.q ? `Trou percé sur le côté, centre à ${fr(f.z, 1)} mm du dos.` : 'Trou percé au dos.') + (Math.abs(h) > .6 ? ` Je l'ai ${h > 0 ? 'remonté' : 'descendu'} de ${fr(Math.abs(h), 1)} mm pour ${h > 0 ? 'ne pas entamer le fond' : 'ne pas toucher le couvercle'}.` : e > 1 ? ` Je l'ai décalé de ${fr(e, 1)} mm pour qu'il débouche dans le creux.` : ''));
+}
+function poser3d(on) {
+  if (on && plan2d || on && planLed) vue('3d');
+  pose3d = on; $('poser').setAttribute('aria-pressed', on); $('aidePose').hidden = !on; $('pied').classList.toggle('pose', on); degager(); $('vue3d').style.cursor = on ? 'crosshair' : '';
+  if (on) { $('eclate').value = 0; $('scene').scrollIntoView({ block: 'nearest' }); }
+  lampe.intensity = on ? .7 : .15; apparence(); montrerTrou(); voir();
+}
+/** Pendant la pose, la lampe est recentrée dans la partie libre de l'image, au-dessus des boutons. */
+function degager() {
+  const w = $('scene').clientWidth, h = $('scene').clientHeight;
+  if (pose3d) cam.setViewOffset(w, h, 0, ($('pied').offsetHeight + 10 - 60) / 2, w, h); else cam.clearViewOffset();
+}
+const VUES = { dessous: [0, -1, .14], dos: [.12, .08, -1], gauche: [-1, .1, .14], droite: [1, .1, .14], dessus: [0, 1, .14], face: [.32, .2, .93] };
+function orienter(v) {
+  const s = R?.stats; if (!s) return; const t = Math.tan(cam.fov * Math.PI / 360), d = Math.max(s.h / 2 / t, s.l / 2 / t / cam.aspect) * 1.32 + S.prof, u = new THREE.Vector3(...VUES[v]).normalize();
+  orb.target.set(0, 0, S.prof / 2); cam.position.copy(orb.target).addScaledVector(u, d); orb.update(); voir();
+}
+$('aidePose').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.vue) orienter(b.dataset.vue); else poser3d(false); });
+$('poser').onclick = () => poser3d(!pose3d);
+$('vue3d').addEventListener('pointerdown', e => {
+  if (!pose3d || e.button) { prise = null; return; }
+  const v = viser(e); prise = { x: e.clientX, y: e.clientY, bouge: false, tire: false };
+  // Saisir le trou existant le fait glisser ; partout ailleurs, glisser fait tourner la lampe.
+  if (v && trouReel && v.p.clone().add(groupe.position).distanceTo(trouReel) < S.cableD / 2 + 5) { prise.tire = true; $('vue3d').setPointerCapture(e.pointerId); e.stopImmediatePropagation(); }
+}, true);
+$('vue3d').addEventListener('pointermove', e => {
+  if (!pose3d) return;
+  if (prise && Math.hypot(e.clientX - prise.x, e.clientY - prise.y) > 5) prise.bouge = true;
+  if (prise && !prise.tire) return;
+  if (!prise && e.pointerType !== 'mouse') return;
+  const v = viser(e); if (v && v.face !== 'devant') { anneau(v.p, v.n); prise && (prise.v = v); } else if (!prise) montrerTrou();
+  voir();
+});
+$('vue3d').addEventListener('pointerup', e => {
+  const p = prise; prise = null; if (!pose3d || !p) return;
+  if (p.tire ? !p.bouge : p.bouge) return;
+  const v = p.tire ? p.v : viser(e); if (v) poserIci(v);
+});
+$('vue3d').addEventListener('pointercancel', () => { prise = null; montrerTrou(); voir(); });
+$('vue3d').addEventListener('pointerleave', () => { if (pose3d && !prise) { montrerTrou(); voir(); } });
+
 const voir = () => { if (!$('vue3d').hidden) rendu.render(sc, cam); };
 orb.addEventListener('change', voir);
 function cadrer() {
@@ -385,7 +470,8 @@ function scene3d() {
   x.fill('evenodd'); x.fill('evenodd');
   halo = new THREE.Mesh(new THREE.PlaneGeometry(W + 2 * b, H + 2 * b), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: .75 }));
   halo.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1.5); groupe.add(halo);
-  apparence();
+  if (cible) cible.geometry.dispose(); cible = volumePlein();
+  apparence(); montrerTrou();
   const t = Math.hypot(W, H); if (Math.abs(t - taille) > taille * .12) { taille = t; cadrer(); } else voir();
 }
 // Le décor en relief laisse passer moins de lumière, la gravure davantage : on teinte les faces avant selon leur hauteur.
@@ -395,7 +481,7 @@ function ombres(t) {
   return c;
 }
 function apparence() {
-  const on = S.allumee, e = +$('eclate').value / 100;
+  const on = S.allumee && !pose3d, e = +$('eclate').value / 100;
   amb.intensity = on ? .5 : .75; sol.intensity = on ? .45 : .8;
   for (const m of groupe.children) {
     if (m === halo) { m.visible = on; continue; }
@@ -412,7 +498,7 @@ function apparence() {
 $('eclate').oninput = apparence;
 $('allumer').onclick = () => { S.allumee = !S.allumee; afficher(); apparence(); memoriser(); };
 for (const k of ['cBoite', 'cCouv', 'cDecor']) $(k).oninput = e => { S[k] = e.target.value; apparence(); plan(); memoriser(); };
-const ro = new ResizeObserver(() => { const w = $('scene').clientWidth, h = $('scene').clientHeight; if (!w || !h) return; rendu.setSize(w, h, false); const a = cam.aspect; cam.aspect = w / h; cam.updateProjectionMatrix(); if (Math.abs(a - cam.aspect) > .02) cadrer(); else voir(); recadrer = true; plan(); });
+const ro = new ResizeObserver(() => { const w = $('scene').clientWidth, h = $('scene').clientHeight; if (!w || !h) return; rendu.setSize(w, h, false); const a = cam.aspect; cam.aspect = w / h; degager(); cam.updateProjectionMatrix(); if (Math.abs(a - cam.aspect) > .02) cadrer(); else voir(); recadrer = true; plan(); });
 ro.observe($('scene'));
 
 /* ---------- Plan de dessin ---------- */
@@ -555,7 +641,7 @@ addEventListener('keydown', e => { if (plan2d && (e.ctrlKey || e.metaKey) && !/i
 function vuePlan() { if (S.mode !== 'dessin') couche = 'decor'; else if (!S.trace && !S.contour.length) couche = 'plus'; outilsHtml(); }
 function vue(v) {
   plan2d = v === '2d'; planLed = v === 'led'; const plat = plan2d || planLed;
-  $('vue2d').toggleAttribute('hidden', !plat); $('vue2d').style.cursor = planLed ? 'default' : ''; $('vue3d').hidden = plat; $('pied').hidden = plat; $('outils').hidden = !plan2d; $('infoLed').hidden = !planLed;
+  $('vue2d').toggleAttribute('hidden', !plat); $('vue2d').style.cursor = planLed ? 'default' : ''; $('vue3d').hidden = plat; $('pied').hidden = plat; if (plat && pose3d) poser3d(false); $('outils').hidden = !plan2d; $('infoLed').hidden = !planLed;
   $('v2').setAttribute('aria-pressed', plan2d); $('v3').setAttribute('aria-pressed', !plat); $('vl').setAttribute('aria-pressed', planLed);
   if (plan2d) { vuePlan(); recadrer = true; plan(); } else if (planLed) { plan(); $('scene').scrollIntoView({ block: 'nearest' }); } else voir();
 }

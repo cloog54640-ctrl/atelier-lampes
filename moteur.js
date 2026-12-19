@@ -284,7 +284,7 @@ function cable(S, cav, O, b, zmax, P, dep) {
   if (S.cable === 'arriere' || (manuel && S.cableFace === 'dos')) {
     let x, y, serre;
     if (manuel) {
-      const zone = dec(cav, -(r + .3)), Q = (zone.isEmpty() ? cav : zone).toPolygons();
+      const zone = dec(cav, -(r + .1)), Q = (zone.isEmpty() ? cav : zone).toPolygons();
       [x, y] = dedans(Q, ...P) ? P : proche(Q, [[P]])[1];
       serre = zone.isEmpty();
     } else {
@@ -296,9 +296,23 @@ function cable(S, cav, O, b, zmax, P, dep) {
     return { m: M.Manifold.extrude([disque(x, y, r, 40)], b + 2).translate([0, 0, -1]), serre, p: [x, y] };
   }
   const z0 = b + r + .2 + S.cableZ, z = Math.max(b + r + .2, Math.min(z0, zmax - r - .6));
-  const ext = O.toPolygons().filter(p => aire(p) > 0);
+  const ext = O.toPolygons().filter(p => manuel || aire(p) > 0);             // à la main, l'intérieur d'un « o » est permis aussi
   let p, q;                                                                  // p : sur la face extérieure, q : dans le creux
-  if (manuel) { p = proche(ext, [[P]])[1]; q = proche(CP, [[p]])[1]; }
+  if (manuel) {
+    // Exactement à l'endroit choisi sur la paroi, puis tout droit vers l'intérieur
+    let a, b2, d = 1e9;
+    for (const c of ext) for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
+      const x = c[i][0] - c[j][0], y = c[i][1] - c[j][1], t = Math.max(0, Math.min(1, ((P[0] - c[j][0]) * x + (P[1] - c[j][1]) * y) / (x * x + y * y || 1e-9))), h = [c[j][0] + t * x, c[j][1] + t * y], e = Math.hypot(P[0] - h[0], P[1] - h[1]);
+      if (e < d) { d = e; p = h; a = c[j]; b2 = c[i]; }
+    }
+    const L = Math.hypot(b2[0] - a[0], b2[1] - a[1]) || 1, nx = -(b2[1] - a[1]) / L, ny = (b2[0] - a[0]) / L; let m = 30;
+    for (const c of CP) for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
+      const x = c[i][0] - c[j][0], y = c[i][1] - c[j][1], D = nx * y - ny * x; if (Math.abs(D) < 1e-9) continue;
+      const u = ((c[j][0] - p[0]) * y - (c[j][1] - p[1]) * x) / D, v = ((c[j][0] - p[0]) * ny - (c[j][1] - p[1]) * nx) / D;
+      if (u > 0 && u < m && v >= 0 && v <= 1) m = u;
+    }
+    q = m < 30 ? [p[0] + nx * m, p[1] + ny * m] : proche(CP, [[p]])[1];
+  }
   else if (S.cable === 'debut' || S.cable === 'manuel') { q = dep; p = proche(ext, [[q]])[1]; }
   else {
     const ax = S.cable === 'gauche' || S.cable === 'droite' ? 0 : 1, sg = S.cable === 'droite' ? 1 : -1;
@@ -307,7 +321,7 @@ function cable(S, cav, O, b, zmax, P, dep) {
   }
   const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, ux = (p[0] - q[0]) / l, uy = (p[1] - q[1]) / l;
   const m = M.Manifold.cylinder(l + 2 * r + 4, r, r, 40).rotate([0, 90, 0]).rotate([0, 0, Math.atan2(uy, ux) * 180 / Math.PI]).translate([q[0] - ux * (r + 2), q[1] - uy * (r + 2), z]);
-  return { m, serre: z + r > zmax, p, q, loin: manuel && l > 3 * S.paroi + 2 };
+  return { m, serre: z + r > zmax, p, q, z, loin: manuel && l > 3 * S.paroi + 2 };
 }
 
 /* ---------- Assemblage ---------- */
