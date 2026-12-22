@@ -324,6 +324,50 @@ function cable(S, cav, O, b, zmax, P, dep) {
   return { m, serre: z + r > zmax, p, q, z, loin: manuel && l > 3 * S.paroi + 2 };
 }
 
+/* ---------- Lithophanie ---------- */
+/**
+ * Épaisseur (mm) en tout point : fine là où l'image est claire, épaisse là où elle est sombre.
+ * L : { lum: Float32Array 0..1, w, h } ; zoom 1 = l'image couvre juste le contour.
+ */
+function lithoEpaisseur(L, S, B) {
+  const tmin = S.lithoMin, tmax = S.lithoMax, cx = (B.min[0] + B.max[0]) / 2 + S.lithoX, cy = (B.min[1] + B.max[1]) / 2 + S.lithoY;
+  const W = B.max[0] - B.min[0], H = B.max[1] - B.min[1], a = S.lithoRot * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+  const mmPx = Math.max((Math.abs(W * co) + Math.abs(H * si)) / L.w, (Math.abs(W * si) + Math.abs(H * co)) / L.h) / (S.lithoZoom / 100);
+  return (x, y) => {
+    const dx = x - cx, dy = cy - y, u = (dx * co + dy * si) / mmPx + L.w / 2 - .5, v = (-dx * si + dy * co) / mmPx + L.h / 2 - .5;
+    if (u < 0 || v < 0 || u > L.w - 1 || v > L.h - 1) return tmin;                 // hors de l'image : clair
+    const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, k = j * L.w + i, i2 = i + 1 < L.w ? 1 : 0, j2 = j + 1 < L.h ? L.w : 0;
+    const l = (L.lum[k] * (1 - fu) + L.lum[k + i2] * fu) * (1 - fv) + (L.lum[k + j2] * (1 - fu) + L.lum[k + j2 + i2] * fu) * fv;
+    return tmin + (1 - l) * (tmax - tmin);
+  };
+}
+
+/** Plaque en relief sur la face intérieure (z de f - épaisseur à f), face extérieure plate, découpée à la forme du couvercle. */
+function lithoPlaque(plat, ep, f) {
+  const b = plat.bounds(), x0 = b.min[0] - .5, y0 = b.min[1] - .5, W = b.max[0] - x0 + .5, H = b.max[1] - y0 + .5;
+  const c = Math.max(.3, Math.sqrt(W * H / 100000)), nx = Math.ceil(W / c) + 1, ny = Math.ceil(H / c) + 1, n = nx * ny;
+  const v = new Float32Array((n + 1 + 2 * (nx + ny)) * 3), t = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i, x = x0 + i * c, y = y0 + j * c; v.set([x, y, f - ep(x, y)], 3 * k); }
+  // Dessous : grille en relief, normales vers le bas
+  for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b2 = a + 1, d = a + nx, e = d + 1; t.push(a, d, b2, b2, d, e); }
+  // Tour du bord, dans le sens direct vu du dessus
+  const tour = [];
+  for (let i = 0; i < nx - 1; i++) tour.push(i);
+  for (let j = 0; j < ny - 1; j++) tour.push(j * nx + nx - 1);
+  for (let i = nx - 1; i > 0; i--) tour.push((ny - 1) * nx + i);
+  for (let j = ny - 1; j > 0; j--) tour.push(j * nx);
+  const haut = tour.map((k, q) => { v.set([v[3 * k], v[3 * k + 1], f], 3 * (n + 1 + q)); return n + 1 + q; });
+  v.set([x0 + (nx - 1) * c / 2, y0 + (ny - 1) * c / 2, f], 3 * n);
+  tour.forEach((k, q) => {
+    const k2 = tour[(q + 1) % tour.length], h = haut[q], h2 = haut[(q + 1) % tour.length];
+    t.push(k, k2, h2, k, h2, h);                                                          // flancs
+    t.push(n, h, h2);                                                                     // dessus, en éventail
+  });
+  const m = new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: v, triVerts: new Uint32Array(t) }));
+  sac.push(m);
+  return m.intersect(M.Manifold.extrude(plat, f));
+}
+
 /* ---------- Assemblage ---------- */
 /**
  * S : réglages ; R : { police, forme: {o}, decor: [traits], cable: [x, y] en repère dessin }.
@@ -332,6 +376,9 @@ function cable(S, cav, O, b, zmax, P, dep) {
 export function construire(S, R) {
   const al = [];
   // Passages entre compartiments : rond (diamètre), carré (côté) ou rectangulaire
+  // Lithophanie : le couvercle prend l'épaisseur la plus forte
+  const litho = S.litho && R.litho ? R.litho : null;
+  if (litho) S = { ...S, couv: S.lithoMax, decor: S.decor === 'non' ? 'non' : 'opaque' };
   const pw = S.passL, phV = S.passForme === 'rect' ? S.passH : S.passL;
   if (S.passages && S.pontBoite) S = { ...S, pont: Math.max(S.pont, pw + 1.6 * S.paroi) };
   try {
@@ -481,22 +528,25 @@ export function construire(S, R) {
         plaques.push([k, i, '_' + nom.replace(/ /g, '_'), nom]);
       });
     });
+    const ep = litho && lithoEpaisseur(litho, S, O.bounds());
     let morceaux = 0;
     plaques.forEach(([pl, i, sufIle, nomIle]) => {
       const base = pose ? pl : dec(feuil, -jeu).intersect(pl);
       if (rien(base)) { al.push(['info', `« ${nomIle || noms[i] || 'Cette forme'} » est trop fin pour recevoir un couvercle.`]); return; }
       const plat = garder(lisser(base), 4); morceaux += plat.decompose().length;
-      let m = Ex(plat, f), m2 = null;
+      let m = litho ? lithoPlaque(plat, ep, f) : Ex(plat, f), m2 = null;
+      if (litho && S.lithoBord > 0) { const k = plat.subtract(dec(plat, -S.lithoBord)); if (!rien(k)) m = m.add(Ex(k, f)); }
       if (pose) {
         const ext = dec(cav.intersect(pl), -jeu), lev = ext.subtract(dec(ext, -1.6));
-        if (!rien(lev)) m = m.add(Ex(garder(lev, .5), 4.2).translate([0, 0, -4]));
+        if (!rien(lev)) m = m.add(Ex(garder(lev, .5), litho ? 4 + f : 4.2).translate([0, 0, -4]));   // en lithophanie, la lèvre monte jusqu'à la face avant
       }
       let zh = f;
       const lignes = [decor, trait && joints, trait && S.delimTour && plat.subtract(dec(plat, -LD))].filter(Boolean);
       if (lignes.length && S.decor !== 'non') {
         const d = lisser(union(lignes).intersect(S.decor === 'relief' ? dec(plat, -.3) : plat), .08);
         if (!rien(d)) {
-          if (S.decor === 'relief') { m = m.add(Ex(d, S.relief + .1).translate([0, 0, f - .1])); zh += S.relief; }
+          if (S.decor === 'opaque') m = m.add(Ex(d, f));                    // traits du décor : pleine épaisseur, donc sombres
+          else if (S.decor === 'relief') { m = m.add(Ex(d, S.relief + .1).translate([0, 0, f - .1])); zh += S.relief; }
           else {
             // La découpe déborde du couvercle, pour ne jamais frôler son bord.
             const large = [decor, trait && brut, trait && S.delimTour && dec(plat, 1).subtract(dec(plat, -LD))].filter(Boolean);
@@ -507,7 +557,7 @@ export function construire(S, R) {
         }
       }
       // À l'impression, un couvercle à lèvre se pose face visible sur le plateau.
-      const retour = pose && zh === f, z = pose ? H : trouHaut + .1, n = (parCouv ? suf(i) : '') + sufIle;
+      const retour = (pose || litho) && zh === f, z = pose ? H : trouHaut + .1, n = (parCouv ? suf(i) : '') + sufIle;
       const imp = retour ? x => x.rotate([180, 0, 0]).translate([0, 0, f]) : x => x.translate([0, 0, pose ? 4 : 0]);
       pieces.push({ id: 'couvercle' + n, nom: nomIle ? `Couvercle ${nomIle}` : parCouv ? `Couvercle ${noms[i]}` : 'Couvercle', genre: 'couvercle', m, z, imp, support: pose && !retour });
       if (m2) pieces.push({ id: 'decor' + n, nom: nomIle ? `Décor ${nomIle}` : parCouv ? `Décor ${noms[i]}` : 'Décor', genre: 'decor', m: m2, z, imp });
@@ -531,7 +581,7 @@ export function construire(S, R) {
     if (trop.length) al.unshift(['err', `${trop.length > 1 ? 'Des pièces dépassent' : 'Une pièce dépasse'} du plateau de ${px} × ${py} mm.${multi && !parBoite ? ' Réduisez la hauteur ou découpez la boîte par lettre.' : ' Réduisez la hauteur.'}`]);
     const q = O.bounds(), rr = S.ruban / 2 + .2, ouv = dec(cav, -rr);
     return {
-      pieces, alertes: al, T, fil, contour: OP, ponts: P ? P.toPolygons() : [], delim: joints ? joints.toPolygons() : [], cavite: CP, passages: empreintes, ruban,
+      pieces, alertes: al, T, fil, litho: ep ? { ep, min: S.lithoMin, max: S.lithoMax } : null, contour: OP, ponts: P ? P.toPolygons() : [], delim: joints ? joints.toPolygons() : [], cavite: CP, passages: empreintes, ruban,
       stats: { l: q.max[0] - q.min[0], h: q.max[1] - q.min[1], p: H + (pose ? f : 0), interieur: trouHaut - b, ruban: ouv.isEmpty() ? 0 : dec(ouv, rr).area() / cav.area(), masse: pieces.reduce((s, p) => s + p.volume, 0) * 1.24 }
     };
   } finally { vider(); }

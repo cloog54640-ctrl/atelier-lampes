@@ -18,6 +18,7 @@ const DEFAUT = {
   cable: 'debut', cableFace: 'cote', cableZ: 0, cables: {}, cableD: 6, accroche: '0', ruban: 10, plateau: '330x320x325', plateauX: 330, plateauY: 320, plateauZ: 325,
   seuil: 128, inverse: false, trace: null, contour: [], decors: {},
   cBoite: '#f04a6b', cCouv: '#fff4d6', cDecor: '#c4164f', allumee: true,
+  litho: false, lithoImg: null, lithoZoom: 100, lithoX: 0, lithoY: 0, lithoRot: 0, lithoLum: 0, lithoCont: 100, lithoInv: false, lithoMin: .8, lithoMax: 3, lithoBord: 1.5,
   parMode: { forme: { haut: 150, gras: 0 }, dessin: { haut: 150, gras: 0 } }   // hauteur et épaississement propres à chaque mode
 };
 const SECTIONS = [
@@ -57,10 +58,26 @@ const SECTIONS = [
   ['Couvercle', true, [
     ['c', 'couvercle', 'Découpage du couvercle', [['ensemble', "D'un seul tenant"], ['lettre', 'Un par lettre']], S => lettres(S) && S.boite === 'ensemble' && S.delim !== 'cloison'],
     ['c', 'type', 'Fixation', [['encastre', 'Encastré, affleurant'], ['pose', 'Emboîté par-dessus']]],
-    ['r', 'couv', 'Épaisseur du couvercle', .6, 4, .1, 'mm'], ['r', 'jeu', 'Jeu pour l\'emboîtement', 0, .8, .05, 'mm'],
+    ['r', 'couv', 'Épaisseur du couvercle', .6, 4, .1, 'mm', S => !S.litho], ['r', 'jeu', 'Jeu pour l\'emboîtement', 0, .8, .05, 'mm'],
     ['c', 'decor', 'Décor du couvercle', [['relief', 'En relief'], ['grave', 'Gravé'], ['couleur', '2e couleur'], ['non', 'Aucun']]],
-    ['r', 'relief', 'Épaisseur du décor', .2, 4, .1, 'mm', S => S.decor !== 'non'],
+    ['r', 'relief', 'Épaisseur du décor', .2, 4, .1, 'mm', S => S.decor !== 'non' && !S.litho],
     ['r', 'trait', 'Largeur des traits du décor', .6, 8, .1, 'mm', S => S.decor !== 'non']]],
+  ['Lithophanie', true, [
+    ['k', 'litho', 'Image en lithophanie sur le couvercle'],
+    ['i', 'lithoApercu', '', S => S.litho && S.lithoImg],
+    ['b', 'bLitho', 'Choisir une image', S => S.litho],
+    ['b', 'lithoAjuster', 'Ajuster l\'image au couvercle', S => S.litho && S.lithoImg],
+    ['r', 'lithoZoom', 'Zoom', 30, 400, 1, '%', S => S.litho && S.lithoImg],
+    ['r', 'lithoX', 'Décalage horizontal', -200, 200, .5, 'mm', S => S.litho && S.lithoImg],
+    ['r', 'lithoY', 'Décalage vertical', -200, 200, .5, 'mm', S => S.litho && S.lithoImg],
+    ['r', 'lithoRot', 'Rotation', -180, 180, 1, '°', S => S.litho && S.lithoImg],
+    ['r', 'lithoLum', 'Luminosité', -50, 50, 1, '%', S => S.litho && S.lithoImg],
+    ['r', 'lithoCont', 'Contraste', 40, 250, 1, '%', S => S.litho && S.lithoImg],
+    ['k', 'lithoInv', 'Négatif', S => S.litho && S.lithoImg],
+    ['r', 'lithoMin', 'Épaisseur au plus clair', .4, 2.5, .1, 'mm', S => S.litho],
+    ['r', 'lithoMax', 'Épaisseur au plus sombre', 1.2, 6, .1, 'mm', S => S.litho],
+    ['r', 'lithoBord', 'Cadre plein au bord', 0, 6, .1, 'mm', S => S.litho],
+    ['p', 'lithoNote', 'Imprimez le couvercle en PLA blanc, remplissage 100 %, couches de 0,12 mm. Les traits du décor deviennent des lignes sombres.', S => S.litho]]],
   ['Câble et fixation', true, [
     ['c', 'cable', 'Sortie du câble', [['debut', 'Au départ du ruban (1re lettre)'], ['bas', 'Au plus bas'], ['arriere', 'À l\'arrière'], ['gauche', 'À gauche'], ['droite', 'À droite'], ['manuel', 'Placer moi-même'], ['non', 'Aucune']]],
     ['c', 'cableFace', 'Le câble sort', [['cote', 'Par le côté'], ['dos', 'Par le dos']], S => S.cable === 'manuel'],
@@ -95,6 +112,8 @@ function dessinerReglages(hote, sections) {
 }
 function champ([g, k, t, a, b, p, u]) {
   if (g === 'r') return `<div class="r" data-k="${k}"><label for="${k}">${t}</label><span class="n"><input type="number" id="${k}" min="${a}" max="${b}" step="${p}">${u}</span><input type="range" id="${k}R" min="${a}" max="${b}" step="${p}" aria-label="${t}"></div>`;
+  if (g === 'i') return `<div class="ligne" data-k="${k}"><canvas id="${k}" width="300" height="120"></canvas></div>`;
+  if (g === 'p') return `<p class="aide" data-k="${k}">${t}</p>`;
   if (g === 'b') return `<div class="ligne" data-k="${k}"><button id="${k}">${t}</button></div>`;
   if (g === 'k') return `<label class="k" data-k="${k}"><input type="checkbox" id="${k}">${t}</label>`;
   return `<div class="c" data-k="${k}" role="group" aria-label="${t}"><span>${t}</span><div>${a.map(([v, n]) => `<button data-c="${k}" data-v="${v}">${n}</button>`).join('')}</div></div>`;
@@ -131,7 +150,9 @@ function regler(k, v) {
   }
   if (k === 'passForme') return regler('rubanEp', S.rubanEp);
   if (k === 'cable' && v === 'manuel') setTimeout(() => poser3d(true));
+  if (k === 'litho' && v && !S.lithoImg) setTimeout(() => $('fLitho').click());
   if (k === 'seuil' || k === 'inverse') retracer();
+  if (/^litho(Lum|Cont|Inv)$/.test(k)) { lithoCache = null; apercuLitho(); }
   afficher(); demander(); memoriser();
 }
 function changerMode(m) {
@@ -153,6 +174,8 @@ $('panneau').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.c) regler(b.dataset.c, b.dataset.c === 'ruban' ? +b.dataset.v : b.dataset.v);
   else if (b.id === 'placer') poser3d(true);
+  else if (b.id === 'bLitho') $('fLitho').click();
+  else if (b.id === 'lithoAjuster') { Object.assign(S, { lithoZoom: 100, lithoX: 0, lithoY: 0, lithoRot: 0 }); afficher(); demander(); memoriser(); }
   else if (b.dataset.police) { choisirPolice(b.dataset.police); }
   else if (b.dataset.cat) ajouterCatalogue(b.dataset.cat);
   else if (b.dataset.genre) { genre = b.dataset.genre; listeCatalogue(); }
@@ -250,6 +273,51 @@ $('fPolice').onchange = async e => {
   else if (rate) dire('Aucune police lisible. Choisissez un fichier TTF, OTF ou WOFF, ou le ZIP du site (le format WOFF2 n\'est pas pris en charge).');
 };
 
+/* ---------- Lithophanie ---------- */
+let lithoBase = null, lithoCache = null;
+/** Décode l'image enregistrée en niveaux de gris (au plus 700 pixels de côté). */
+function lithoCharger() {
+  lithoBase = null; lithoCache = null; if (!S.lithoImg) return Promise.resolve();
+  return new Promise(ok => {
+    const i = new Image(); i.onload = () => {
+      const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data, g = new Float32Array(c.width * c.height);
+      for (let k = 0; k < g.length; k++) g[k] = (.2126 * d[4 * k] + .7152 * d[4 * k + 1] + .0722 * d[4 * k + 2]) / 255;
+      lithoBase = { w: c.width, h: c.height, g }; apercuLitho(); ok();
+    };
+    i.onerror = () => ok(); i.src = S.lithoImg;
+  });
+}
+function lithoDonnees() {
+  if (!S.litho || !lithoBase) return null;
+  const cle = [S.lithoLum, S.lithoCont, S.lithoInv].join();
+  if (lithoCache?.cle === cle) return lithoCache.L;
+  const { w, h, g } = lithoBase, c = S.lithoCont / 100, l = S.lithoLum / 100, lum = new Float32Array(g.length);
+  for (let k = 0; k < g.length; k++) { let v = (g[k] - .5) * c + .5 + l; if (S.lithoInv) v = 1 - v; lum[k] = Math.min(1, Math.max(0, v)); }
+  lithoCache = { cle, L: { w, h, lum } }; return lithoCache.L;
+}
+/** Petit aperçu de l'image telle qu'elle sera gravée. */
+function apercuLitho() {
+  const cv = $('lithoApercu'), L = lithoDonnees(); if (!cv || !L) return;
+  const k = Math.min(300 / L.w, 120 / L.h); cv.width = Math.max(1, Math.round(L.w * k)); cv.height = Math.max(1, Math.round(L.h * k));
+  const x = cv.getContext('2d'), d = x.createImageData(cv.width, cv.height);
+  for (let j = 0; j < cv.height; j++) for (let i = 0; i < cv.width; i++) { const v = 255 * L.lum[Math.floor(j / k) * L.w + Math.floor(i / k)], o = 4 * (j * cv.width + i); d.data.set([v, v, v, 255], o); }
+  x.putImageData(d, 0, 0);
+}
+$('fLitho').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const u = URL.createObjectURL(f), i = new Image();
+    await new Promise((ok, non) => { i.onload = ok; i.onerror = non; i.src = u; });
+    const k = Math.min(1, 700 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(8, Math.round(i.naturalWidth * k)); c.height = Math.max(8, Math.round(i.naturalHeight * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+    S.lithoImg = c.toDataURL('image/jpeg', .9); S.litho = true; Object.assign(S, { lithoZoom: 100, lithoX: 0, lithoY: 0, lithoRot: 0 });
+    await lithoCharger(); afficher(); demander(); memoriser(); dire('Image placée sur le couvercle. Ajustez-la avec le zoom et les décalages, ou faites-la glisser dans la vue Dessiner.');
+  } catch { dire('Cette image ne peut pas être lue.'); }
+};
+
 /* ---------- Image ---------- */
 let image = null;
 $('bImage').onclick = () => $('fImage').click();
@@ -298,7 +366,7 @@ let R = null, pret = false, tCalc = 0, relance = false;
 function demander() { if (!pret) return; clearTimeout(tCalc); tCalc = setTimeout(calculer, 120); }
 function calculer() {
   let r;
-  try { r = construire({ ...S, accroche: +S.accroche }, { police: S.mode === 'texte' ? police(S.police) : null, forme: source(), decor: decor(), cable: S.cables[cleDecor()] }); }
+  try { r = construire({ ...S, accroche: +S.accroche }, { police: S.mode === 'texte' ? police(S.police) : null, forme: source(), decor: decor(), cable: S.cables[cleDecor()], litho: lithoDonnees() }); }
   catch (e) {
     console.error(e);
     // Moteur arrêté (mémoire épuisée) : on en démarre un neuf et on recommence une fois.
@@ -343,14 +411,15 @@ $('bSauver').onclick = () => dl ? enregistrer(`projet_${base()}.json`, JSON.stri
 $('bOuvrir').onclick = () => $('fProjet').click();
 $('fProjet').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.mode) throw 0; repartir(d); dire('Projet ouvert.'); } catch { dire('Ce fichier n\'est pas un projet de l\'atelier.'); } };
 $('bReset').onclick = () => { const g = { texte: S.texte, mode: S.mode, forme: S.forme, trace: S.trace, contour: S.contour, decors: S.decors, mesPolices: S.mesPolices, catalogue: S.catalogue, v: 3 }; repartir(g); dire('Réglages d\'origine rétablis. Vos dessins sont conservés.'); };
-async function repartir(d) { const mp = S.mesPolices; S = structuredClone(DEFAUT); charger(d); S.mesPolices = [...S.mesPolices, ...mp.filter(p => !S.mesPolices.some(q => q.id === p.id))]; for (const k in polices) delete polices[k]; await chargerCatalogue([...S.catalogue, S.police]); image = null; histo = []; recadrer = true; tuilesPolices(); afficher(); demander(); memoriser(); }
+async function repartir(d) { const mp = S.mesPolices; S = structuredClone(DEFAUT); charger(d); S.mesPolices = [...S.mesPolices, ...mp.filter(p => !S.mesPolices.some(q => q.id === p.id))]; for (const k in polices) delete polices[k]; await lithoCharger(); await chargerCatalogue([...S.catalogue, S.police]); image = null; histo = []; recadrer = true; tuilesPolices(); afficher(); demander(); memoriser(); }
 
 /* ---------- Vue 3D ---------- */
 const rendu = new THREE.WebGLRenderer({ canvas: $('vue3d'), antialias: true, alpha: true }), sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 1, 1, 8000);
 rendu.setPixelRatio(Math.min(2, devicePixelRatio)); rendu.outputEncoding = THREE.sRGBEncoding;
 const orb = new THREE.OrbitControls(cam, $('vue3d')), amb = new THREE.HemisphereLight(0xffffff, 0xc08090, .75), sol = new THREE.DirectionalLight(0xffffff, .75), groupe = new THREE.Group();
 sol.position.set(-.5, .9, 1); cam.add(new THREE.PointLight(0xffffff, .15)); sc.add(amb, sol, cam, groupe);
-let taille = 0, halo = null, led = null;
+let taille = 0, halo = null, led = null, texLitho = null;
+const lumAvant = new THREE.PointLight(0xffd9a0, 0, 0, 2); sc.add(lumAvant);
 /* ---------- Trou de câble posé en 3D ---------- */
 let pose3d = false, cible = null, repere = null, prise = null, demande = null, trouReel = null;
 const rayon = new THREE.Raycaster(), lampe = cam.children[0];
@@ -445,7 +514,7 @@ function cadrer() {
 }
 function scene3d() {
   for (const m of [...groupe.children]) { groupe.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); }
-  halo = led = null;
+  halo = led = null; texLitho?.dispose(); texLitho = null;
   if (!R.stats) { voir(); return; }
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const p of R.contour) for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -453,6 +522,7 @@ function scene3d() {
   for (const p of R.pieces) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p.apercu, 3)); g.computeVertexNormals();
     if (p.genre === 'couvercle') g.setAttribute('color', new THREE.BufferAttribute(ombres(p.apercu), 3));
+    if (p.genre === 'couvercle' && R.litho) { const a = p.apercu, uv = new Float32Array(a.length / 3 * 2); for (let i = 0, j = 0; i < a.length; i += 3, j += 2) { uv[j] = (a[i] - x0) / (x1 - x0); uv[j + 1] = (a[i + 1] - y0) / (y1 - y0); } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ roughness: .62, metalness: 0, vertexColors: p.genre === 'couvercle' })); m.userData = p; groupe.add(m);
   }
   if (R.ruban) {
@@ -462,14 +532,24 @@ function scene3d() {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
     led = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); groupe.add(led);
   }
-  // Lueur sur le mur, derrière la lampe
+  if (R.litho) {
+    // Ce que l'on voit au travers du couvercle allumé : la lumière traverse moins là où il est épais.
+    const L = R.litho, k = Math.min(1, 1024 / Math.max(x1 - x0, y1 - y0)), c = document.createElement('canvas'); c.width = Math.ceil((x1 - x0) * k * 2); c.height = Math.ceil((y1 - y0) * k * 2);
+    const x = c.getContext('2d'), d = x.createImageData(c.width, c.height);
+    for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++) {
+      const e = (L.ep(x0 + (i + .5) / c.width * (x1 - x0), y1 - (j + .5) / c.height * (y1 - y0)) - L.min) / (L.max - L.min || 1), t = .05 + .95 * Math.exp(-2.6 * e) * (1 - .08 * e);
+      d.data.set([255 * t, 232 * t, 190 * t, 255], 4 * (j * c.width + i));
+    }
+    x.putImageData(d, 0, 0); texLitho = new THREE.CanvasTexture(c); texLitho.encoding = THREE.sRGBEncoding;
+  }
+  // Lueur devant la lampe : la lumière sort du couvercle et part vers l'avant
   const W = x1 - x0, H = y1 - y0, b = Math.max(W, H) * .45, k = 420 / (Math.max(W, H) + 2 * b), c = document.createElement('canvas');
   c.width = (W + 2 * b) * k; c.height = (H + 2 * b) * k;
-  const x = c.getContext('2d'); x.shadowColor = '#ffd9a0'; x.shadowBlur = b * k * .55; x.shadowOffsetX = 3000; x.beginPath();
+  const x = c.getContext('2d'); x.shadowColor = '#ffe2b0'; x.shadowBlur = b * k * .5; x.shadowOffsetX = 3000; x.beginPath();
   for (const p of R.contour) p.forEach(([u, v], i) => x[i ? 'lineTo' : 'moveTo']((u - x0 + b) * k - 3000, (y1 - v + b) * k));
   x.fill('evenodd'); x.fill('evenodd');
-  halo = new THREE.Mesh(new THREE.PlaneGeometry(W + 2 * b, H + 2 * b), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: .75 }));
-  halo.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1.5); groupe.add(halo);
+  halo = new THREE.Mesh(new THREE.PlaneGeometry(W + 2 * b, H + 2 * b), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: .55, blending: THREE.AdditiveBlending }));
+  halo.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0); halo.renderOrder = 5; groupe.add(halo);
   if (cible) cible.geometry.dispose(); cible = volumePlein();
   apparence(); montrerTrou();
   const t = Math.hypot(W, H); if (Math.abs(t - taille) > taille * .12) { taille = t; cadrer(); } else voir();
@@ -482,16 +562,20 @@ function ombres(t) {
 }
 function apparence() {
   const on = S.allumee && !pose3d, e = +$('eclate').value / 100;
-  amb.intensity = on ? .5 : .75; sol.intensity = on ? .45 : .8;
+  // Allumée : la pièce s'assombrit, la boîte n'est éclairée que par la lumière qui sort à l'avant.
+  amb.intensity = on ? .22 : .75; sol.intensity = on ? .18 : .8; $('scene').classList.toggle('nuit', on);
+  const zc = Math.max(...R?.pieces?.filter(p => p.genre !== 'boite').map(p => p.z + p.dim[2]) || [S.prof]) + e * (S.prof + 15);
+  lumAvant.intensity = on ? 1.3 : 0; lumAvant.distance = (taille || 200) * 2.2; lumAvant.position.set(0, 0, zc + (taille || 200) * .35);
   for (const m of groupe.children) {
-    if (m === halo) { m.visible = on; continue; }
+    if (m === halo) { m.visible = on; m.position.z = zc + .6; continue; }
     if (m === led) { m.visible = e > 0; m.material.color.set(on ? '#ffe14d' : '#fff4d6').convertSRGBToLinear(); continue; }
     const p = m.userData, c = { boite: S.cBoite, couvercle: S.cCouv, decor: S.cDecor }[p.genre];
     m.material.color.set(c).convertSRGBToLinear(); m.position.z = p.z + (p.genre === 'boite' ? 0 : e * (S.prof + 15));
     if (p.genre !== 'boite' && (m.material.isMeshBasicMaterial || false) !== on) {       // éclairé par l'intérieur : couleur franche, sans ombrage
-      m.material.dispose(); m.material = new THREE[on ? 'MeshBasicMaterial' : 'MeshStandardMaterial']({ vertexColors: p.genre === 'couvercle', ...(on ? {} : { roughness: .62, metalness: 0 }) });
+      m.material.dispose(); m.material = new THREE[on ? 'MeshBasicMaterial' : 'MeshStandardMaterial']({ vertexColors: p.genre === 'couvercle' && !texLitho, ...(on ? {} : { roughness: .62, metalness: 0 }) });
     }
-    m.material.color.set(c).convertSRGBToLinear();
+    if (p.genre === 'couvercle' && on && m.material.map !== texLitho) { m.material.map = texLitho; m.material.vertexColors = !texLitho; m.material.needsUpdate = true; }
+    m.material.color.set(p.genre === 'couvercle' && on && texLitho ? '#ffffff' : c).convertSRGBToLinear();
   }
   voir();
 }
@@ -502,13 +586,13 @@ const ro = new ResizeObserver(() => { const w = $('scene').clientWidth, h = $('s
 ro.observe($('scene'));
 
 /* ---------- Plan de dessin ---------- */
-let plan2d = false, planLed = false, recadrer = true, outil = 'crayon', couche = 'decor', plein = false, miroir = false, histo = [], refaire = [], cours = null, glisse = false, cadre = [0, 0, 100, 100];
+let plan2d = false, planLed = false, recadrer = true, outil = 'crayon', couche = 'decor', plein = false, miroir = false, histo = [], refaire = [], cours = null, glisse = false, deplace = null, cadre = [0, 0, 100, 100];
 const photo = () => JSON.stringify([cleDecor(), S.decors[cleDecor()] || null, S.contour, S.trace]);
 function restaurer(t) { const [k, d, c, r] = JSON.parse(t); if (d) S.decors[k] = d; else delete S.decors[k]; S.contour = c; S.trace = r; plan(); demander(); memoriser(); }
 function outilsHtml() {
   const b = (v, n) => `<button data-o="${v}" aria-pressed="${outil === v}">${n}</button>`;
-  $('outils').innerHTML = (outil === 'cable' ? '<p>Touchez ou glissez à l\'endroit où le câble doit sortir.</p>' : '') + (S.mode === 'dessin' ? `<label>Je dessine <select id="couche"><option value="plus">le contour (ajouter)</option><option value="moins">le contour (retirer)</option><option value="decor">le décor</option></select></label>` : '')
-    + b('crayon', 'Crayon') + b('ligne', 'Ligne') + b('rond', 'Rond') + b('rect', 'Rectangle') + b('gomme', 'Gomme') + b('cable', 'Câble')
+  $('outils').innerHTML = (outil === 'image' ? '<p>Faites glisser l\'image ; la molette ou le curseur Zoom l\'agrandissent.</p>' : '') + (outil === 'cable' ? '<p>Touchez ou glissez à l\'endroit où le câble doit sortir.</p>' : '') + (S.mode === 'dessin' ? `<label>Je dessine <select id="couche"><option value="plus">le contour (ajouter)</option><option value="moins">le contour (retirer)</option><option value="decor">le décor</option></select></label>` : '')
+    + b('crayon', 'Crayon') + b('ligne', 'Ligne') + b('rond', 'Rond') + b('rect', 'Rectangle') + b('gomme', 'Gomme') + b('cable', 'Câble') + (S.litho && S.lithoImg ? b('image', 'Déplacer l\'image') : '')
     + `<label><input type="checkbox" id="plein" ${plein ? 'checked' : ''} ${couche !== 'decor' && S.mode === 'dessin' ? 'disabled checked' : ''}>Rempli</label><label><input type="checkbox" id="miroir" ${miroir ? 'checked' : ''}>Symétrie</label>`
     + `<button data-a="annuler" ${histo.length ? '' : 'disabled'}>Annuler</button><button data-a="refaire" ${refaire.length ? '' : 'disabled'}>Rétablir</button><button data-a="effacer">Tout effacer</button>`
     + (S.mode === 'forme' && S.decors[S.forme] ? '<button data-a="origine">Décor d\'origine</button>' : '');
@@ -531,6 +615,19 @@ const apres = () => { plan(); demander(); memoriser(); outilsHtml(); };
 const T = () => R?.T || { e: S.haut / 100, x: 0, y: 0 };
 const surContour = () => S.mode === 'dessin' && couche !== 'decor';
 const chemin = (pp, f = p => p) => pp.map(p => 'M' + p.map(q => { const [x, y] = f(q); return x.toFixed(2) + ' ' + y.toFixed(2); }).join('L') + 'Z').join('');
+/** Image de la lithophanie, à sa place sur le plan. Reprend la mise à l'échelle du moteur. */
+function placeLitho() {
+  if (!S.litho || !lithoBase || !R?.contour) return null;
+  let a = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of R.contour.flat()) a = [Math.min(a[0], x), Math.min(a[1], y), Math.max(a[2], x), Math.max(a[3], y)];
+  const W = a[2] - a[0], H = a[3] - a[1], r = S.lithoRot * Math.PI / 180, co = Math.cos(r), si = Math.sin(r), L = lithoBase;
+  const px = Math.max((Math.abs(W * co) + Math.abs(H * si)) / L.w, (Math.abs(W * si) + Math.abs(H * co)) / L.h) / (S.lithoZoom / 100);
+  return { cx: (a[0] + a[2]) / 2 + S.lithoX, cy: (a[1] + a[3]) / 2 + S.lithoY, px };
+}
+function imageLitho(u, mm, C) {
+  const p = placeLitho(); if (!p) return '';
+  const [x, y] = u([p.cx, p.cy]), L = lithoBase, f = S.lithoInv ? 'invert(1) ' : '';
+  return `<clipPath id="decoupe"><path d="${chemin(C)}" clip-rule="evenodd"/></clipPath><g clip-path="url(#decoupe)"><image id="imgLitho" href="${S.lithoImg}" x="${-L.w / 2}" y="${-L.h / 2}" width="${L.w}" height="${L.h}" transform="translate(${x} ${y}) rotate(${S.lithoRot}) scale(${p.px * mm})" opacity=".85" style="filter:${f}grayscale(1) brightness(${1 + S.lithoLum / 100}) contrast(${S.lithoCont / 100})" preserveAspectRatio="none"/></g>`;
+}
 function plan() {
   const v = $('vue2d'); if (planLed) { dessinLed(); return; } if (!plan2d) return;
   const t = T(), u = ([x, y]) => [(x - t.x) / t.e, -(y - t.y) / t.e];
@@ -549,6 +646,7 @@ function plan() {
   const ax = (cadre[0] + cadre[2]) / 2, libre = S.mode === 'dessin' && !S.trace;
   v.innerHTML = (libre ? `<rect x="0" y="0" width="100" height="100" rx="2" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 2" stroke-width=".4"/>` : '')
     + `<path d="${chemin(C)}" fill-rule="evenodd" fill="${S.cCouv}" stroke="${S.cBoite}" stroke-width="${S.paroi * mm}"/>`
+    + imageLitho(u, mm, C)
     + `<g color="${S.decor === 'couleur' ? S.cDecor : '#36091d'}">${decor().map(tr).join('')}</g>`
     + (R?.delim?.length && S.delim !== 'non' ? `<path d="${chemin(R.delim.map(p => p.map(u)))}" fill-rule="evenodd" fill="${S.delim === 'cloison' ? S.cBoite : S.decor === 'couleur' ? S.cDecor : '#36091d'}"/>` : '')
     + (R?.ponts?.length ? `<path d="${chemin(R.ponts.map(p => p.map(u)))}" fill="${S.cBoite}"/>` : '')
@@ -599,11 +697,17 @@ function gommer(q) {
 $('vue2d').addEventListener('pointerdown', e => {
   if (e.button || planLed) return; e.preventDefault(); const p = pos(e);
   if (outil === 'gomme') { gommer(p); return; }
+  if (outil === 'image') { $('vue2d').setPointerCapture(e.pointerId); deplace = { p, x: S.lithoX, y: S.lithoY }; return; }
   $('vue2d').setPointerCapture(e.pointerId);
   if (outil === 'cable') { glisse = true; poserCable(p); return; }
   cours = { a: p, p: [p] };
 });
 $('vue2d').addEventListener('pointermove', e => {
+  if (deplace) {
+    const q = pos(e), t = T(); S.lithoX = Math.round((deplace.x + (q[0] - deplace.p[0]) * t.e) * 2) / 2; S.lithoY = Math.round((deplace.y - (q[1] - deplace.p[1]) * t.e) * 2) / 2;
+    const i = $('imgLitho'), p = placeLitho(), [x, y] = [(p.cx - t.x) / t.e, -(p.cy - t.y) / t.e];
+    if (i) i.setAttribute('transform', `translate(${x} ${y}) rotate(${S.lithoRot}) scale(${p.px / t.e})`); return;
+  }
   if (glisse) { const q = pos(e), m = $('marque'), k = (S.cableD / 2 + 1) / T().e; if (m) m.innerHTML = `<circle cx="${q[0]}" cy="${q[1]}" r="${k}" fill="#ffe14d" stroke="#36091d" stroke-width="${1 / T().e}"/>`; poserCable(q); return; }
   if (!cours) return;
   if (outil === 'crayon') for (const c of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const q = pos(c), d = cours.p[cours.p.length - 1]; if (Math.hypot(q[0] - d[0], q[1] - d[1]) > .25) cours.p.push(q); }
@@ -613,6 +717,7 @@ $('vue2d').addEventListener('pointermove', e => {
 });
 function finir() {
   glisse = false;
+  if (deplace) { deplace = null; afficher(); demander(); memoriser(); return; }
   if (!cours) return;
   let p = cours.p; cours = null;
   if (outil === 'crayon') p = lisse(p);
@@ -635,6 +740,7 @@ function finir() {
   apres();
 }
 $('vue2d').addEventListener('pointerup', finir);
+$('vue2d').addEventListener('wheel', e => { if (outil !== 'image' || !lithoBase) return; e.preventDefault(); S.lithoZoom = Math.round(Math.min(400, Math.max(30, S.lithoZoom * (e.deltaY < 0 ? 1.06 : 1 / 1.06)))); afficher(); plan(); demander(); memoriser(); }, { passive: false });
 $('vue2d').addEventListener('pointercancel', () => { glisse = false; cours = null; plan(); });
 addEventListener('keydown', e => { if (plan2d && (e.ctrlKey || e.metaKey) && !/input|select/i.test(e.target.tagName) && /^[zy]$/i.test(e.key)) { e.preventDefault(); $('outils').querySelector(`[data-a="${e.key.toLowerCase() === 'y' || e.shiftKey ? 'refaire' : 'annuler'}"]`).click(); } });
 
@@ -682,7 +788,7 @@ $('v3').onclick = () => vue('3d'); $('v2').onclick = () => vue('2d'); $('vl').on
 
 /* ---------- Démarrage ---------- */
 async function lancer(d) {
-  charger(d); await chargerCatalogue([...S.catalogue, S.police]); tuilesPolices(); afficher();
+  charger(d); await lithoCharger(); await chargerCatalogue([...S.catalogue, S.police]); tuilesPolices(); afficher();
   try { await demarrer(); } catch (e) { console.error(e); $('attente').textContent = 'Le moteur 3D n\'a pas pu démarrer dans ce navigateur. Essayez une version récente de Firefox, Edge ou Chrome.'; return; }
   $('attente').hidden = true; pret = true; calculer(); cadrer();
   if (S.mode === 'dessin' && !R.pieces.length) vue('2d');
