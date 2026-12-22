@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Atelier lampes 3D</title>
-<meta name="claude:search" content="Outil en français pour concevoir des lampes à imprimer en 3D. On tape un prénom ou on choisit une forme (cloche, étoile, sapin), un dessin ou une image ; l'outil crée une boîte creuse pour LED et son couvercle, entier ou lettre par lettre, avec image en lithophanie possible, propose le chemin du ruban LED, et donne un aperçu 3D allumé et les fichiers STL. Catalogue de polices libres. Générateur de boîtes lumineuses, lettres lumineuses, veilleuses. Mur framboise et panneau de réglages rose pâle.">
+<meta name="claude:search" content="Outil en français pour concevoir des lampes à imprimer en 3D. On tape un prénom, simple ou composé sur deux lignes superposées, ou on choisit une forme (cloche, étoile, sapin), un dessin ou une image ; l'outil crée une boîte creuse pour LED et son couvercle, entier ou lettre par lettre, avec image en lithophanie possible, propose le chemin du ruban LED, et donne un aperçu 3D allumé et les fichiers STL. Catalogue de polices libres. Mur framboise et panneau de réglages rose pâle.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Lilita+One&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff3f1,#2a0a18);--carte:light-dark(#fff,#3a1224);--ink:light-dark(#36091d,#ffe9e6);--doux:light-dark(#85495f,#dba5b4);--trait:light-dark(#efcdd0,#5d2740);--mur:light-dark(#8e1547,#5a0c2e);--vif:light-dark(#c4164f,#ffe14d);--survif:light-dark(#fff,#36091d);--jaune:#ffe14d}
@@ -90,6 +90,7 @@ summary::-webkit-details-marker{display:none}summary::after{content:"+";margin-l
 .c{margin:4px 0 12px}.c>span{display:block;font-weight:500;margin-bottom:5px}.c>div{display:flex;flex-wrap:wrap;gap:6px}.c button{flex:1 1 auto;padding:4px 10px;font-size:15px}
 .k{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}.k input{width:22px;height:22px;flex:none;accent-color:var(--vif)}
 .aide{font-size:14px;color:var(--doux);margin:0 0 10px}
+#regNoms{margin-top:10px}
 #cherche{width:100%;min-height:44px;border:1.5px solid var(--trait);border-radius:12px;background:var(--carte);padding:4px 12px;font-size:16px}
 .puces{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.puces button{padding:4px 11px;font-size:14px}
 #liste{display:grid;gap:6px;max-height:340px;overflow-y:auto;margin-bottom:12px;padding:3px}#liste button{display:grid;text-align:left;padding:6px 12px;overflow:hidden}#liste span{white-space:nowrap}#liste small{font-weight:500;font-size:13px;opacity:.8}
@@ -108,7 +109,8 @@ summary::-webkit-details-marker{display:none}summary::after{content:"+";margin-l
   <h1>Atelier lampes</h1>
   <div class="onglets" id="modes"><button data-v="texte">Prénom</button><button data-v="forme">Forme</button><button data-v="dessin">Dessin</button></div>
   <div data-mode="texte">
-    <input id="texte" maxlength="24" aria-label="Prénom ou mot" autocomplete="off" spellcheck="false">
+    <input id="texte" maxlength="40" aria-label="Prénom ou mot" autocomplete="off" spellcheck="false">
+    <div id="regNoms"></div>
     <div class="tuiles" id="polices"></div>
     <div class="ligne"><button id="retirer" hidden>Retirer cette police</button></div>
     <details id="cat"><summary>Plus de polices</summary>

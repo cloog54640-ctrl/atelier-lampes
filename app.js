@@ -1,4 +1,4 @@
-import { demarrer, construire, stl, zip, vectoriser, aplatir, octets, glyphe } from './moteur.js';
+import { demarrer, construire, stl, zip, vectoriser, aplatir, octets, glyphe, lignesNom } from './moteur.js';
 import FORMES from './formes.js';
 import POLICES from './lib/polices.js';
 import CATALOGUE from './catalogue.js';
@@ -10,6 +10,7 @@ const CLE = 'atelier-lampes-1';
 /* ---------- Réglages ---------- */
 const DEFAUT = {
   v: 3, mode: 'texte', texte: 'Lucie', police: 'fredoka', mesPolices: [], catalogue: [], forme: 'cloche', style: 'lettres',
+  dispo: 'ligne', tailles: 'meme', aligne: 'centre', inter: -4, interC: 5, liens: 3, tiret: false,
   haut: 110, prof: 40, gras: 0, marge: 7, chev: 4, esp: 0, barre: false, barreH: 14, pont: 10, pontBoite: true, pontRetrait: 0, boucher: false,
   boite: 'ensemble', paroi: 2, fond: 2, cloisons: false, passages: true,
   couvercle: 'ensemble', type: 'encastre', couv: 1.2, jeu: .2, decor: 'relief', relief: .8, trait: 1.6,
@@ -121,8 +122,25 @@ function champ([g, k, t, a, b, p, u]) {
 dessinerReglages($('reglages'), SECTIONS);
 $('regImage').innerHTML = champ(['r', 'seuil', 'Seuil noir / blanc', 10, 245, 1, '']) + champ(['k', 'inverse', 'Inverser clair et foncé']);
 
+/* Prénoms composés : réglages sous le champ du prénom, dès qu'il y a deux mots. */
+const compose = S => lignesNom({ ...S, dispo: 'dessus' }).length > 1, empile = S => S.mode === 'texte' && S.dispo === 'dessus' && compose(S);
+const COMPOSE = [
+  ['c', 'dispo', 'Prénom composé', [['ligne', 'Sur une ligne'], ['dessus', "L'un au-dessus de l'autre"]], compose],
+  ['c', 'tailles', 'Taille des prénoms', [['meme', 'Même taille de lettres'], ['largeur', 'Même largeur']], empile],
+  ['c', 'aligne', 'Alignement', [['gauche', 'Gauche'], ['centre', 'Centre'], ['droite', 'Droite']], S => empile(S) && S.tailles === 'meme'],
+  ['r', 'inter', 'Écart entre les prénoms (négatif : ils se chevauchent)', -20, 30, .5, 'mm', S => empile(S) && S.style === 'lettres'],
+  ['r', 'interC', 'Écart entre les prénoms', 0, 30, .5, 'mm', S => empile(S) && S.style === 'contour'],
+  ['r', 'liens', 'Liaisons entre les prénoms', 1, 8, 1, '', S => empile(S) && S.style === 'lettres'],
+  ['k', 'tiret', "Garder le trait d'union", S => empile(S) && /[-\u2010-\u2015]/.test(S.texte)]];
+$('regNoms').innerHTML = COMPOSE.map(champ).join('');
+/** Quand le nombre de lignes change, la hauteur totale suit pour garder la même taille de lettres. */
+function suivreLignes(avant) {
+  const n = lignesNom(S).length;
+  if (n !== avant) { S.haut = Math.min(300, Math.max(30, Math.round(S.haut * n / avant))); recadrer = true; }
+}
+
 const cond = { seuil: () => !!image, inverse: () => !!image };
-for (const [, , L] of SECTIONS) for (const c of L) { const f = c.find((x, i) => i > 2 && typeof x === 'function'); if (f) cond[c[1]] = f; }
+for (const [, , L] of [...SECTIONS, [0, 0, COMPOSE]]) for (const c of L) { const f = c.find((x, i) => i > 2 && typeof x === 'function'); if (f) cond[c[1]] = f; }
 const NUM = [...document.querySelectorAll('.r')].map(e => e.dataset.k), COCHE = [...document.querySelectorAll('.k')].map(e => e.dataset.k);
 
 function afficher() {
@@ -140,7 +158,9 @@ function afficher() {
   $('allumer').setAttribute('aria-pressed', S.allumee); $('allumer').textContent = S.allumee ? 'Allumée' : 'Éteinte';
 }
 function regler(k, v) {
+  const nl = lignesNom(S).length;
   S[k] = v;
+  if (k === 'dispo') suivreLignes(nl);
   if (k === 'plateau') [S.plateauX, S.plateauY, S.plateauZ] = v.split('x').map(Number);
   if (/^plateau[XYZ]$/.test(k)) S.plateau = [S.plateauX, S.plateauY, S.plateauZ].join('x');
   if (k === 'delim' && v === 'trait' && S.decor === 'non') S.decor = 'relief';
@@ -164,7 +184,7 @@ function changerMode(m) {
 const borne = (k, v) => { const e = $(k); return Math.min(+e.max, Math.max(+e.min, v)); };
 $('panneau').addEventListener('input', e => {
   const k = e.target.id;
-  if (k === 'texte') { S.texte = e.target.value; tuilesPolices(); demander(); memoriser(); }
+  if (k === 'texte') { const nl = lignesNom(S).length; S.texte = e.target.value; suivreLignes(nl); afficher(); tuilesPolices(); demander(); memoriser(); }
   else if (COCHE.includes(k)) regler(k, e.target.checked);
   else if (NUM.includes(k)) { const v = parseFloat(e.target.value.replace(',', '.')); if (v >= +e.target.min && v <= +e.target.max) regler(k, v); }
   else if (NUM.includes(k.slice(0, -1))) regler(k.slice(0, -1), +e.target.value);
@@ -198,7 +218,7 @@ function police(id) {
 function grasConseille() {
   const f = police(S.police); let A = 0, P = 0, y0 = 1e9, y1 = -1e9;
   for (const c of S.texte.replace(/\s/g, '') || 'aeno') for (const q of glyphe(f, c, 100)) { let a = 0; q.forEach(([x, y], i) => { const [u, v] = q[(i || q.length) - 1]; a += u * y - x * v; P += Math.hypot(x - u, y - v); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }); A += a / 2; }
-  const l = P ? 2 * Math.abs(A) / P * S.haut / (y1 - y0) : 20;
+  const l = P ? 2 * Math.abs(A) / P * S.haut / lignesNom(S).length / (y1 - y0) : 20;
   return Math.max(0, Math.min(6, Math.round(2 * S.paroi + 9 - l) / 2));
 }
 function choisirPolice(id) { S.police = id; regler('gras', grasConseille()); }

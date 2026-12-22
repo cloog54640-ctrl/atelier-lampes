@@ -109,16 +109,17 @@ function boite(pp) {
   return [a, b, c, d];
 }
 
-/** Prénom -> { O, lettres: [{nom, c}], ponts } */
-function texte(S, police, al) {
-  const cars = [...S.texte], corps = 100;
-  const manque = cars.filter(c => c.trim() && police.charToGlyphIndex(c) === 0);
-  if (manque.length) al.push(['err', `Cette police ne contient pas : ${[...new Set(manque)].join(' ')}`]);
-  const brut = cars.map(c => c.trim() && !manque.includes(c) ? glyphe(police, c, corps) : []);
-  const [, y0, , y1] = boite(brut.flat());
-  if (!(y1 > y0)) return null;
-  const bord = S.style === 'contour' ? S.marge : S.gras, e = Math.max(.05, (S.haut - 2 * bord) / (y1 - y0));
-  const ys = Array.from({ length: 160 }, (_, i) => y0 * e - bord - 1 + i * (S.haut + 2) / 159);
+/** Découpe un prénom composé en lignes, de haut en bas : « Jean-Pierre » -> ['Jean', 'Pierre']. */
+export function lignesNom(S) {
+  if (S.dispo !== 'dessus') return [S.texte];
+  const l = S.texte.replace(/\s*[-\u2010-\u2015]\s*/g, S.tiret ? '- ' : ' ').split(/\s+/).filter(x => x && x !== '-');
+  return l.length ? l : [S.texte];
+}
+
+/** Pose les lettres d'une ligne côte à côte, à l'échelle e. */
+function poserLigne(S, police, cars, brut, e, corps, bord) {
+  const [, y0, , y1] = boite(brut.flat()), h = (y1 - y0) * e + 2 * bord;
+  const ys = Array.from({ length: 160 }, (_, i) => y0 * e - bord - 1 + i * (h + 2) / 159);
   const L = []; let plume = 0, prec = null, pg = null, colle = true;
   cars.forEach((ch, i) => {
     const g = police.charToGlyph(ch), av = (g.advanceWidth || 0) / police.unitsPerEm * corps * e;
@@ -138,25 +139,94 @@ function texte(S, police, al) {
     L.push({ nom: ch, c: c.translate([dx, 0]) });
     plume += av + S.esp;
   });
+  return L;
+}
+
+/** Empile les lignes, la dernière en bas : chacune descend jusqu'à l'écart voulu avec celle du dessous. */
+function empiler(S, rangs) {
+  const cadre = L => { const b = L.map(l => l.c.bounds()); return [Math.min(...b.map(q => q.min[0])), Math.min(...b.map(q => q.min[1])), Math.max(...b.map(q => q.max[0])), Math.max(...b.map(q => q.max[1]))]; };
+  const B = rangs.map(cadre), W = Math.max(...B.map(b => b[2] - b[0])), n = rangs.length;
+  const xs = Array.from({ length: 300 }, (_, i) => -1 + i * (W + 2) / 299), couche = L => profil(L.flatMap(l => l.c.toPolygons()).map(p => p.map(([x, y]) => [y, x])), xs);
+  const ecart = S.style === 'contour' ? S.interC : S.inter; let bas = null, dessous;
+  for (let k = n - 1; k >= 0; k--) {
+    const b = B[k], jeu = W - (b[2] - b[0]), dx = -b[0] + (S.aligne === 'gauche' ? 0 : S.aligne === 'droite' ? jeu : jeu / 2);
+    let L = rangs[k].map(l => ({ ...l, c: l.c.translate([dx, 0]) })), dy = 0;
+    const pf = couche(L);
+    if (bas) {
+      let m = 1e9;
+      xs.forEach((_, i) => { if (pf[0][i] < 1e8 && bas[i] > -1e8) m = Math.min(m, pf[0][i] - bas[i]); });
+      // Les lettres s'imbriquent, mais jamais au point de mélanger les deux prénoms.
+      dy = Math.max(ecart - m, dessous[3] - .35 * Math.min(dessous[3] - dessous[1], b[3] - b[1]) - b[1]);
+      L = L.map(l => ({ ...l, c: l.c.translate([0, dy]) }));
+    }
+    bas = pf[1].map((v, i) => Math.max(v > -1e8 ? v + dy : -1e9, bas ? bas[i] : -1e9));
+    dessous = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+    rangs[k] = L.map(l => ({ ...l, rang: n - 1 - k }));       // rang 0 : la ligne du bas
+  }
+  return rangs;
+}
+
+/** Liaisons réparties sur la largeur entre deux lignes, là où les lettres ne se touchent pas déjà. */
+function lier(S, haut, bas, n) {
+  const A = union(haut.map(l => l.c)), B = union(bas.map(l => l.c)), a = A.bounds(), b = B.bounds(), x0 = Math.max(a.min[0], b.min[0]), x1 = Math.min(a.max[0], b.max[0]), G = [], pas = (x1 - x0) / n;
+  const y0 = Math.min(a.min[1], b.min[1]) - 1, y1 = Math.max(a.max[1], b.max[1]) + 1, max = .6 * Math.min(a.max[1] - a.min[1], b.max[1] - b.min[1]);
+  for (let i = 0; i < n; i++) {
+    const u = x0 + pas * (i + (i ? .12 : 0)), v = x0 + pas * (i + 1 - (i < n - 1 ? .12 : 0)), z = plan([[[u, y0], [v, y0], [v, y1], [u, y1]]]), p = A.intersect(z), q = B.intersect(z);
+    if (rien(p) || rien(q) || p.intersect(q).area() > 6) continue;
+    const m = proche(p.toPolygons(), q.toPolygons());
+    if (m[0] > max) continue;
+    const [s, t] = prolonge(m, S.pont * .55); G.push(gelule(s, t, S.pont / 2));
+  }
+  return G;
+}
+
+/** Prénom -> { O, lettres: [{nom, c}], ponts } */
+function texte(S, police, al) {
+  const noms = lignesNom(S), corps = 100, tous = [...noms.join('')];
+  const manque = tous.filter(c => c.trim() && police.charToGlyphIndex(c) === 0);
+  if (manque.length) al.push(['err', `Cette police ne contient pas : ${[...new Set(manque)].join(' ')}`]);
+  const rangees = noms.map(t => { const cars = [...t]; return { cars, brut: cars.map(c => c.trim() && !manque.includes(c) ? glyphe(police, c, corps) : []) }; }).filter(r => r.brut.some(b => b.length));
+  if (!rangees.length) return null;
+  const [, y0, , y1] = boite(rangees[0].brut.flat());
+  if (!(y1 > y0)) return null;
+  const bord = S.style === 'contour' ? S.marge : S.gras, multi = rangees.length > 1;
+  let e = Math.max(.05, (S.haut / rangees.length - 2 * bord) / (y1 - y0)), L;
+  if (!multi) L = poserLigne(S, police, rangees[0].cars, rangees[0].brut, e, corps, bord);
+  else {
+    // Hauteur totale et largeurs égales : on ajuste l'échelle par essais successifs.
+    const cible = S.style === 'contour' ? S.haut - 2 * S.marge : S.haut, k = rangees.map(() => 1); let rangs;
+    for (let i = 0; i < 9; i++) {
+      rangs = rangees.map((r, j) => poserLigne(S, police, r.cars, r.brut, e * k[j], corps, bord));
+      const l = rangs.map(R => { const b = R.map(q => q.c.bounds()); return Math.max(...b.map(q => q.max[0])) - Math.min(...b.map(q => q.min[0])); }), W = Math.max(...l);
+      rangs = empiler(S, rangs);
+      const b = rangs.flat().map(q => q.c.bounds()), H = Math.max(...b.map(q => q.max[1])) - Math.min(...b.map(q => q.min[1]));
+      const egal = S.tailles !== 'largeur' || l.every((v, j) => W - v < .5 || k[j] >= 3);
+      if (egal && Math.abs(H - cible) < .1) break;
+      if (S.tailles === 'largeur') l.forEach((v, j) => { k[j] = Math.min(3, k[j] * W / v); });
+      if (S.tailles !== 'largeur' || i) e = Math.max(.05, e * cible / H);
+    }
+    L = rangs.flat();
+  }
   if (!L.length) return null;
   const tout = union(L.map(l => l.c));
   if (S.style === 'contour') {
     // Une boîte qui suit le prénom à distance ; les lettres deviennent le décor du couvercle.
-    let O = dec(dec(tout, S.marge + 6), -6);
+    const f = multi ? 14 : 6; let O = dec(dec(tout, S.marge + f), -f);   // deux lignes : on comble davantage l'intervalle
     O = union(O.decompose().map(g => plan([g.toPolygons().sort((a, b) => Math.abs(aire(b)) - Math.abs(aire(a)))[0]])));
     const [r, n, G] = relier(O, S.pont);
     return { O: r, lettres: null, ponts: n, decor: tout, P: G.length && union(G).subtract(O) };
   }
-  let ponts = 0, plein = tout; const G = [];
+  let ponts = 0, plein = tout; const G = [], liens = [];
   for (const l of L) { const [r, n, g] = relier(l.c, S.pont); l.seul = l.c; l.c = r; ponts += n; G.push(...g); }
-  let O = union(L.map(l => l.c)), barre = null;
+  if (multi) for (let k = 0, n = Math.max(...L.map(l => l.rang)); k < n; k++) { const g = lier(S, L.filter(l => l.rang === k + 1), L.filter(l => l.rang === k), S.liens); G.push(...g); liens.push(...g); }
+  let O = union([...L.map(l => l.c), ...liens]), barre = null;
   if (S.barre) {
     const b = O.bounds(), r = Math.min(S.barreH / 2 - .1, 4), h = S.barreH, t = Math.min(6, S.haut * .08);
     barre = dec(plan([[[b.min[0] + r, t - h + r], [b.max[0] - r, t - h + r], [b.max[0] - r, t - r], [b.min[0] + r, t - r]]]), r);
     O = O.add(barre); plein = plein.add(barre);
   }
   const [r, n, g] = relier(O, S.pont); G.push(...g);
-  return { O: r, lettres: L, ponts: ponts + n, barre, P: G.length && union(G).subtract(plein) };
+  return { O: r, lettres: L, ponts: ponts + n, liens: liens.length, barre, P: G.length && union(G).subtract(plein) };
 }
 const aire = p => { let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) s += p[j][0] * p[i][1] - p[i][0] * p[j][1]; return s / 2; };
 
@@ -167,10 +237,10 @@ function partager(O, L, barre, droite) {
   for (const i of ordre) { const c = L[i].c; z[i] = pris ? c.subtract(pris) : c; pris = pris ? pris.add(c) : c; }
   let reste = O.subtract(pris);
   if (barre) {
-    const b = O.bounds(), bb = L.map(l => l.c.bounds());
-    L.forEach((l, i) => {
-      const a = i ? (bb[i - 1].max[0] + bb[i].min[0]) / 2 : b.min[0] - 1, c = i < L.length - 1 ? (bb[i].max[0] + bb[i + 1].min[0]) / 2 : b.max[0] + 1;
-      if (c > a) z[i] = z[i].add(reste.intersect(plan([[[a, b.min[1] - 1], [c, b.min[1] - 1], [c, b.max[1] + 1], [a, b.max[1] + 1]]])));
+    const rang = L.map((l, i) => i).filter(i => !L[i].rang), b = O.bounds(), bb = rang.map(i => L[i].c.bounds());   // la barre se partage entre les lettres du bas
+    rang.forEach((iz, i) => {
+      const a = i ? (bb[i - 1].max[0] + bb[i].min[0]) / 2 : b.min[0] - 1, c = i < rang.length - 1 ? (bb[i].max[0] + bb[i + 1].min[0]) / 2 : b.max[0] + 1;
+      if (c > a) z[iz] = z[iz].add(reste.intersect(plan([[[a, b.min[1] - 1], [c, b.min[1] - 1], [c, b.max[1] + 1], [a, b.max[1] + 1]]])));
     });
     reste = O.subtract(union(z));
   }
@@ -249,7 +319,7 @@ function accroches(cav, n) {
 function depart(cav, X, r) {
   let c = cav;
   if (X.lettres) {
-    const l = X.lettres[0].seul, b = l.bounds(), g = cav.bounds();
+    const l = X.lettres.find(l => !l.rang).seul, b = l.bounds(), g = cav.bounds();
     const z = cav.intersect(X.barre ? plan([[[g.min[0] - 1, g.min[1] - 1], [b.max[0], g.min[1] - 1], [b.max[0], g.max[1] + 1], [g.min[0] - 1, g.max[1] + 1]]]) : l);
     if (!rien(z)) c = z;
   }
@@ -397,6 +467,7 @@ export function construire(S, R) {
     const ecartees = Z && Z.map((z, i) => garder(lisser(z.subtract(dec(union(Z.filter((_, j) => j !== i)), .3))), 4));
     if (X.ponts) al.push(['info', `${X.ponts} pont${X.ponts > 1 ? 's ajoutés' : ' ajouté'} pour relier les parties détachées (points, accents, mots séparés)${P ? ', de la couleur de la boîte' : ''}.`]);
 
+    if (X.liens) al.push(['info', `${X.liens} liaison${X.liens > 1 ? 's' : ''} entre les prénoms superposés${P ? ', de la couleur de la boîte' : ''}.`]);
     const noyaux = ecartees && (P ? ecartees.map(z => garder(lisser(z.subtract(P)), 4)) : ecartees);
     // Chaque pont va à la boîte de la lettre qu'il touche le plus
     const pontsDe = noyaux && noyaux.map(() => []);
