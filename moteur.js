@@ -2,7 +2,7 @@
 import Module from './lib/manifold.js';
 import wasm from './lib/manifold-wasm.js';
 import { aplatir, courbe } from './formes.js';
-import { cheminRuban } from './ruban.js';
+import { cheminRuban, grille, profondeur } from './ruban.js';
 
 let M, CS, sac = [];
 const octets = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
@@ -438,6 +438,97 @@ function lithoPlaque(plat, ep, f) {
   return m.intersect(M.Manifold.extrude(plat, f));
 }
 
+/* ---------- ESP32 ---------- */
+const rect = (x0, y0, x1, y1) => plan([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]);
+const tourne = (c, e) => c.rotate(e.a).translate([e.x, e.y]);
+/** Encombrement au sol du support, centré sur l'origine. Prise USB vers +x ; debout, le dos de la carte est vers -y. */
+function piedEsp(S, mode) {
+  const l = S.espL / 2 + .3;
+  if (mode === 'plat') { const h = S.espW / 2 + 1.7; return [-l - 1.4, -h, l + 2, h]; }
+  return [-l - 1.4, -3.9, l + 2, 3.9];
+}
+/** Support posé à z = 0. À plat : deux joues, une butée et deux traverses. Debout : une fente avec un grand dossier. */
+function supportEsp(S, mode) {
+  const Ex = M.Manifold.extrude, l = S.espL / 2 + .3, bloc = (x0, y0, x1, y1, h) => Ex(rect(x0, y0, x1, y1), h);
+  if (mode === 'plat') {
+    const w = S.espW / 2 + .3, k = S.espW / 2 - 3.2;
+    let s = bloc(-l - 1.4, w, l, w + 1.4, 5).add(bloc(-l - 1.4, -w - 1.4, l, -w, 5)).add(bloc(-l - 1.4, -w - .1, -l, -w + 4, 5)).add(bloc(-l - 1.4, w - 4, -l, w + .1, 5));
+    for (const x of [-l * .5, l * .5]) s = s.add(bloc(x - 1, -k, x + 1, k, 2));
+    return s;
+  }
+  const f = S.espPcb + .3, y = -3.9;
+  return bloc(-l - 1.4, y, l, y + 1.4, 11).add(bloc(-l - 1.4, y + 1.4 + f, l, y + 2.8 + f, 2.6)).add(bloc(-l - 1.4, y, -l, y + 2.8 + f, 2.6));
+}
+/**
+ * Cherche une place dans le creux : d'abord la première lettre, puis les abords du départ du ruban.
+ * Le ruban doit encore pouvoir passer à côté, aller et retour. Renvoie { mode, x, y, a, sol, reste } ou null.
+ */
+function placerEsp(S, cav, zones, interdit, dep, libre) {
+  const modes = [['plat', 11], ['debout', S.espW + 2.5]].filter(q => libre >= q[1]).map(q => q[0]), rr = S.pose === 'plat' ? S.ruban / 2 : S.rubanEp + .4;
+  for (const [zone, portee] of zones) {
+    let ici = zone.intersect(cav); if (rien(ici)) continue;
+    if (portee < 1e6) ici = ici.intersect(plan([disque(...dep, portee + 40, 48)]));
+    ici = dec(interdit ? ici.subtract(interdit) : ici, -.3); if (rien(ici)) continue;
+    // Contrôle local : seules les pièces du creux voisines de la zone comptent.
+    const autour = dec(CS.hull([ici]), 30), local = cav.intersect(autour), large = dec(local, -rr), nb = large.isEmpty() ? 0 : garder(large, 1).decompose().length;
+    const G = grille([ici.toPolygons()]), D = profondeur(G.g, G.W, G.H), pas = Math.max(1, Math.round(1.5 / G.c));
+    // D'abord une place qui laisse le ruban longer la carte ; à défaut, au bout d'un trait, un peu moins éclairé.
+    for (const [mode, sombre] of [...modes.map(q => [q, false]), ...modes.map(q => [q, true])]) {
+      const [x0, y0, x1, y1] = piedEsp(S, mode), bord = [], C = [];
+      for (let k = 0; k <= 12; k++) { const x = x0 + (x1 - x0) * k / 12; bord.push([x, y0], [x, y1], [x, 0]); }
+      for (let k = 1; k < 8; k++) { const y = y0 + (y1 - y0) * k / 8; bord.push([x0, y], [x1, y]); }
+      bord.sort((p, q) => Math.hypot(...q) - Math.hypot(...p));
+      const mini = Math.min(-y0, y1) / G.c * .85;
+      const plein = (x, y) => { const i = Math.round((x - G.X(0)) / G.c), j = Math.round((y - G.Y(0)) / G.c); return i > 0 && j > 0 && i < G.W && j < G.H ? D[j * G.W + i] : 0; };
+      for (let j = 0; j < G.H; j += pas) for (let i = 0; i < G.W; i += pas) {
+        const d = D[j * G.W + i]; if (d < mini) continue;
+        const x = G.X(i), y = G.Y(j), e = Math.hypot(x - dep[0], y - dep[1]); if (e > portee) continue;
+        for (let t = 0; t < 360; t += 15) {
+          const c = Math.cos(t * Math.PI / 180), s = Math.sin(t * Math.PI / 180);
+          if (!bord.every(([p, q]) => plein(x + p * c - q * s, y + p * s + q * c))) continue;
+          // Près du départ, contre une paroi, dossier côté paroi.
+          C.push([e * .25 + d * G.c * 1.5 + (mode === 'debout' ? plein(x - y0 * s, y + y0 * c) * G.c * .5 : 0), x, y, t]);
+        }
+      }
+      C.sort((p, q) => p[0] - q[0]);
+      for (let k = 0, n = 0; k < C.length && n < 120; k += Math.max(1, Math.floor(C.length / 120)), n++) {
+        const [, x, y, t] = C[k], sol = tourne(rect(x0, y0, x1, y1), { x, y, a: t });
+        if (sol.subtract(ici).area() > .5) continue;
+        const r = dec(local.subtract(sol), -rr);
+        if (nb && (r.isEmpty() || garder(r, 1).decompose().length !== nb)) continue;
+        if (!sombre && nb && !rien(large.intersect(dec(sol, 12)).subtract(dec(r, 16)))) continue;
+        // Le ruban ne doit pas se glisser entre la carte et la paroi.
+        const net = cav.subtract(sol), fentes = net.subtract(dec(dec(net, -rr), rr + .05)).intersect(dec(sol, 6));
+        const reste = garder(lisser(rien(fentes) ? net : net.subtract(dec(fentes, .05)), .1), 6);
+        if (reste.decompose().length !== cav.decompose().length || !dedans(dec(reste, 1.5).toPolygons(), ...dep)) continue;
+        return { mode, sombre, x, y, a: t, sol, reste };
+      }
+    }
+  }
+  return null;
+}
+/** Boîtier à part : prise USB d'un côté, deux encoches de câble de l'autre, capot emboîté. */
+function boitierEsp(S, x, y) {
+  const Ex = M.Manifold.extrude, p = 1.8, D = S.cableD + .3, l = S.espL + .6, W = Math.max(S.espW + .6 + 2.2, 2 * D + 6), L = l + 1.6 + 20, h = Math.max(13, D + 5), H = p + h, cy = W / 2;
+  const rond = (d, r) => dec(rect(r - d, r - d, L + d - r, W + d - r), r), ext = rond(p, 3), int = rond(0, 1.2);
+  const zc = p + 1.5 + D / 2, trous = [cy - D / 2 - 1.5, cy + D / 2 + 1.5];
+  const carte = supportEsp(S, 'plat').rotate([0, 0, 180]).translate([l / 2 + .2, cy, p - .3]);
+  let b = Ex(ext, H).subtract(Ex(int, h + 1).translate([0, 0, p])).add(carte.intersect(Ex(dec(int, .2), H)));
+  b = b.subtract(Ex(rect(-p - 1, cy - 6.3, .5, cy + 6.3), 7).translate([0, 0, p + 1.8]));
+  const cyl = (yy, d) => M.Manifold.cylinder(p + 4, d / 2, d / 2, 40).rotate([0, 90, 0]).translate([L - 2, yy, zc]);
+  for (const yy of trous) b = b.subtract(Ex(plan([disque(yy, zc, D / 2, 40)]).add(rect(yy - D / 2, zc, yy + D / 2, H + 1)), p + 2).rotate([90, 0, 90]).translate([L - 1, 0, 0]));
+  const lev = dec(int, -S.jeu - .05);
+  let c = Ex(ext, p).add(Ex(lev.subtract(dec(lev, -1.4)).subtract(rect(L - 4, 0, L + 1, W)), 3.2).translate([0, 0, -3]));
+  for (const yy of trous) c = c.add(Ex(rect(L + .1, yy - D / 2 + .2, L + p, yy + D / 2 - .2), H - zc + .1).translate([0, 0, zc - H]).subtract(cyl(yy, D).translate([0, 0, -H])));
+  for (let k = 0; k < 4; k++) c = c.subtract(Ex(rect(l * .2 + k * 5, cy - 6, l * .2 + k * 5 + 1.8, cy + 6), p + 2).translate([0, 0, -1]));
+  const o = [x + p, y + p, 0];
+  return {
+    pieces: [{ id: 'boitier_esp32', nom: 'Boîtier ESP32', genre: 'boitier', m: b.translate(o), z: 0 },
+      { id: 'capot_esp32', nom: 'Capot ESP32', genre: 'capot', m: c.translate(o), z: H, imp: q => q.rotate([180, 0, 0]).translate([0, 0, p]) }],
+    esp: { mode: 'boitier', x: x + p + l / 2 + .2, y: y + p + cy, a: 180, z: p - .3 + 2 }
+  };
+}
+
 /* ---------- Assemblage ---------- */
 /**
  * S : réglages ; R : { police, forme: {o}, decor: [traits], cable: [x, y] en repère dessin }.
@@ -541,8 +632,20 @@ export function construire(S, R) {
       if (fil.loin) al.push(['info', 'À cet endroit la lettre est pleine : le trou du câble est prolongé jusqu\'au creux le plus proche.']);
       if (fil.serre) al.push(['info', 'La sortie de câble est à l\'étroit : réduisez son diamètre ou changez de place.']);
     }
+    // Place de l'ESP32 : le ruban contourne ensuite la carte
+    let esp = null, cavR = cav, debut = fil ? fil.q || fil.p : dep; const but = X.lettres && X.lettres.find(l => !l.rang), CP = cav.toPolygons();
+    if (S.puce === 'auto') {
+      const non = [...empreintes.map(g => dec(plan(g), 1)), ...(fil ? [fil.q ? gelule(fil.p, fil.q, S.cableD / 2 + 2) : plan([disque(...fil.p, S.cableD / 2 + 2)])] : []), plan([disque(...debut, 3)])];
+      esp = placerEsp(S, cav, but ? [[but.seul, 1e9], [O, 90]] : [[O, 1e9]], union(non), debut, trouHaut - b);
+      if (esp) {
+        cavR = esp.reste;
+        if (Math.hypot(esp.x - debut[0], esp.y - debut[1]) > 60) debut = proche([[[esp.x, esp.y]]], cavR.toPolygons())[2];
+        const l = X.lettres && X.lettres.map(q => [q.seul.intersect(esp.sol).area(), q.nom]).sort((p, q) => q[0] - p[0])[0];
+        al.push(['info', `ESP32 logé ${esp.mode === 'plat' ? 'à plat' : 'debout'} dans ${l ? `le « ${l[1]} »` : 'la boîte'}. ${esp.sombre ? 'Il occupe le bout du trait, qui sera un peu moins éclairé.' : 'Le ruban passe à côté.'}`]);
+      } else al.push(['info', `Pas assez de place pour l'ESP32 dans ${but ? `la première lettre (« ${but.nom} »)` : 'la boîte'} : un boîtier à part est ajouté. Pour le loger dedans, agrandissez ou épaississez les traits${trouHaut - b < S.espW + 2.5 ? `, ou passez la profondeur à ${Math.ceil(S.prof + S.espW + 2.5 - trouHaut + b)} mm` : ''}.`]);
+    }
     // Chemin du ruban, et guide dans le fond
-    const CP = cav.toPolygons(), ruban = cheminRuban(CP, empreintes, fil ? fil.q || fil.p : dep, S.rubanEp); let rails = null;
+    const ruban = cheminRuban(cavR.toPolygons(), empreintes, debut, S.rubanEp); let rails = null;
     if (ruban) {
       const oublies = comp.filter(c => { const q = c.toPolygons(); return !ruban.pts.some(p => dedans(q, ...p)); }).length;
       if (oublies) al.push(['err', `${oublies} compartiment${oublies > 1 ? 's ne sont pas desservis' : " n'est pas desservi"} par le ruban.`]);
@@ -556,11 +659,12 @@ export function construire(S, R) {
         const trace = plus => union([1, 2].filter(n => par(n).length).map(n => lignes(par(n), jour(n) + plus)));
         rails = trace(2.4).subtract(trace(0)).intersect(dec(cav, .2));
         if (fil) rails = rails.subtract(plan([disque(...(fil.q || fil.p), S.cableD / 2 + 3)]));
+        if (esp) rails = rails.subtract(dec(esp.sol, .6));
         rails = garder(lisser(rails, .2), 4); if (rien(rails)) rails = null;
       }
     }
     if (S.accroche > 0) {
-      const tr = corps.flatMap(c => accroches(cav.intersect(c), parBoite ? 1 : +S.accroche));
+      const tr = corps.flatMap(c => accroches((esp ? cav.subtract(dec(esp.sol, .6)) : cav).intersect(c), parBoite ? 1 : +S.accroche));
       if (tr.length && fil && !fil.q && !union(tr).intersect(plan([disque(...fil.p, S.cableD / 2 + 1)])).isEmpty()) al.push(['info', 'Le trou du câble touche une accroche murale : déplacez-le un peu.']);
       if (tr.length) creux = creux.add(Ex(union(tr), b + 2).translate([0, 0, -1]));
       if (tr.length < (parBoite ? corps.length : +S.accroche)) al.push(['info', tr.length ? 'Pas assez de largeur pour toutes les accroches murales : certaines sont omises.' : 'Pas assez de place à l\'intérieur pour une accroche murale.']);
@@ -576,6 +680,12 @@ export function construire(S, R) {
     corps.forEach((c, i) => pieces.push({ id: 'boite' + (parBoite ? suf(i) : ''), nom: parBoite ? `Boîte ${noms[i]}` : 'Boîte', genre: 'boite', rails: rails && (parBoite ? rails.intersect(dec(noyaux[i], -.3)) : rails), m: apparente && pose && joints ? solide(i, H + f).subtract(creux).subtract(Ex(dec(c, 2).subtract(brut), f + 1).translate([0, 0, H])) : solide(i, H).subtract(creux), z: 0 }));
 
     for (const p of pieces) { if (p.rails && !rien(p.rails)) p.m = p.m.add(Ex(p.rails, 4.5).translate([0, 0, b - .5])); delete p.rails; }
+
+    if (esp) {
+      const i = parBoite ? noyaux.map(k => k.intersect(esp.sol).area()).reduce((k, v, j, t) => v > t[k] ? j : k, 0) : 0;
+      pieces[i].m = pieces[i].m.add(supportEsp(S, esp.mode).rotate([0, 0, esp.a]).translate([esp.x, esp.y, b - .3]));
+      esp = { mode: esp.mode, x: esp.x, y: esp.y, a: esp.a, z: b - .3 + (esp.mode === 'plat' ? 2 : 0), sol: esp.sol.toPolygons() };
+    }
 
     // Couvercle(s)
     let decor = encre(R.decor, T, S);
@@ -636,6 +746,8 @@ export function construire(S, R) {
     if (pieces.some(p => p.support)) al.push(['info', 'Un couvercle à lèvre avec décor en relief demande des supports. Le couvercle encastré, ou un décor gravé, s\'imprime sans.']);
     if (!pose && morceaux > plaques.length && !parCouv) al.push(['info', `Le couvercle encastré sort en ${morceaux - plaques.length + 1} morceaux, car certains traits sont trop fins. Épaississez, ou choisissez le couvercle emboîté.`]);
 
+    if (S.puce === 'dehors' || (S.puce === 'auto' && !esp)) { const q = O.bounds(), e = boitierEsp(S, q.max[0] + 12, q.min[1]); pieces.push(...e.pieces); esp = e.esp; }
+
     // Maillages et mesures
     const [px, py] = [S.plateauX, S.plateauY];
     for (const p of pieces) {
@@ -652,7 +764,7 @@ export function construire(S, R) {
     if (trop.length) al.unshift(['err', `${trop.length > 1 ? 'Des pièces dépassent' : 'Une pièce dépasse'} du plateau de ${px} × ${py} mm.${multi && !parBoite ? ' Réduisez la hauteur ou découpez la boîte par lettre.' : ' Réduisez la hauteur.'}`]);
     const q = O.bounds(), rr = S.ruban / 2 + .2, ouv = dec(cav, -rr);
     return {
-      pieces, alertes: al, T, fil, litho: ep ? { ep, min: S.lithoMin, max: S.lithoMax } : null, contour: OP, ponts: P ? P.toPolygons() : [], delim: joints ? joints.toPolygons() : [], cavite: CP, passages: empreintes, ruban,
+      pieces, alertes: al, T, fil, litho: ep ? { ep, min: S.lithoMin, max: S.lithoMax } : null, contour: OP, ponts: P ? P.toPolygons() : [], delim: joints ? joints.toPolygons() : [], cavite: CP, passages: empreintes, ruban, esp,
       stats: { l: q.max[0] - q.min[0], h: q.max[1] - q.min[1], p: H + (pose ? f : 0), interieur: trouHaut - b, ruban: ouv.isEmpty() ? 0 : dec(ouv, rr).area() / cav.area(), masse: pieces.reduce((s, p) => s + p.volume, 0) * 1.24 }
     };
   } finally { vider(); }

@@ -16,6 +16,7 @@ const DEFAUT = {
   couvercle: 'ensemble', type: 'encastre', couv: 1.2, jeu: .2, decor: 'relief', relief: .8, trait: 1.6,
   delim: 'non', delimL: 2, delimTour: false, dessus: 'gauche',
   pose: 'tranche', rubanEp: 3, passForme: 'rect', passL: 7, passH: 12, guide: 'grave',
+  puce: 'auto', espL: 22.5, espW: 18, espPcb: 1.6,
   cable: 'debut', cableFace: 'cote', cableZ: 0, cables: {}, cableD: 6, accroche: '0', ruban: 10, plateau: '330x320x325', plateauX: 330, plateauY: 320, plateauZ: 325,
   seuil: 128, inverse: false, trace: null, contour: [], decors: {},
   cBoite: '#f04a6b', cCouv: '#fff4d6', cDecor: '#c4164f', allumee: true,
@@ -56,6 +57,12 @@ const SECTIONS = [
     ['r', 'passH', 'Hauteur du passage', 3, 40, .5, 'mm', S => S.passages && S.passForme === 'rect'],
     ['c', 'guide', 'Repère de pose dans le fond', [['grave', 'Ligne gravée'], ['rails', 'Petits rails'], ['non', 'Aucun']]],
     ['b', 'voirLed', 'Voir le chemin du ruban']]],
+  ['ESP32 (wifi)', true, [
+    ['c', 'puce', "Emplacement de l'ESP32", [['auto', 'Première lettre, sinon à part'], ['dehors', 'Boîtier à part'], ['non', 'Aucun']]],
+    ['r', 'espL', 'Longueur de la carte, sans la prise', 15, 60, .1, 'mm', S => S.puce !== 'non'],
+    ['r', 'espW', 'Largeur de la carte', 10, 32, .1, 'mm', S => S.puce !== 'non'],
+    ['r', 'espPcb', 'Épaisseur du circuit', .6, 2.4, .1, 'mm', S => S.puce !== 'non'],
+    ['p', 'espAide', "Réglé pour un ESP32-C3 SuperMini sans broches soudées. Mesurez votre carte avant d'imprimer.", S => S.puce !== 'non']]],
   ['Couvercle', true, [
     ['c', 'couvercle', 'Découpage du couvercle', [['ensemble', "D'un seul tenant"], ['lettre', 'Un par lettre']], S => lettres(S) && S.boite === 'ensemble' && S.delim !== 'cloison'],
     ['c', 'type', 'Fixation', [['encastre', 'Encastré, affleurant'], ['pose', 'Emboîté par-dessus']]],
@@ -498,7 +505,7 @@ function degager() {
 }
 const VUES = { dessous: [0, -1, .14], dos: [.12, .08, -1], gauche: [-1, .1, .14], droite: [1, .1, .14], dessus: [0, 1, .14], face: [.32, .2, .93] };
 function orienter(v) {
-  const s = R?.stats; if (!s) return; const t = Math.tan(cam.fov * Math.PI / 360), d = Math.max(s.h / 2 / t, s.l / 2 / t / cam.aspect) * 1.32 + S.prof, u = new THREE.Vector3(...VUES[v]).normalize();
+  const s = R?.stats; if (!s) return; const t = Math.tan(cam.fov * Math.PI / 360), d = Math.max(s.h / 2 / t, largeurVue() / 2 / t / cam.aspect) * 1.32 + S.prof, u = new THREE.Vector3(...VUES[v]).normalize();
   orb.target.set(0, 0, S.prof / 2); cam.position.copy(orb.target).addScaledVector(u, d); orb.update(); voir();
 }
 $('aidePose').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.vue) orienter(b.dataset.vue); else poser3d(false); });
@@ -527,9 +534,11 @@ $('vue3d').addEventListener('pointerleave', () => { if (pose3d && !prise) { mont
 
 const voir = () => { if (!$('vue3d').hidden) rendu.render(sc, cam); };
 orb.addEventListener('change', voir);
+/** Largeur affichée : la lampe, plus le boîtier de l'ESP32 posé à sa droite. */
+const largeurVue = () => { const p = R.pieces.find(p => p.genre === 'boitier'); return R.stats.l + (p ? 12 + p.dim[0] : 0); };
 function cadrer() {
   const s = R?.stats; if (!s) return;
-  const t = Math.tan(cam.fov * Math.PI / 360), d = Math.max(s.h / 2 / t, s.l / 2 / t / cam.aspect) * 1.32 + S.prof;
+  const t = Math.tan(cam.fov * Math.PI / 360), d = Math.max(s.h / 2 / t, largeurVue() / 2 / t / cam.aspect) * 1.32 + S.prof;
   cam.position.set(d * .32, d * .2, d * .93); orb.target.set(0, -s.h * .04, S.prof / 2); orb.update(); voir();
 }
 function scene3d() {
@@ -538,7 +547,7 @@ function scene3d() {
   if (!R.stats) { voir(); return; }
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const p of R.contour) for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  groupe.position.set(-(x0 + x1) / 2, -(y0 + y1) / 2, 0);
+  groupe.position.set(-(x0 + x0 + largeurVue()) / 2, -(y0 + y1) / 2, 0);
   for (const p of R.pieces) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p.apercu, 3)); g.computeVertexNormals();
     if (p.genre === 'couvercle') g.setAttribute('color', new THREE.BufferAttribute(ombres(p.apercu), 3));
@@ -551,6 +560,16 @@ function scene3d() {
     for (let i = 1; i < P.length; i++) { const [a, b] = bord(i - 1), [c, d] = bord(i); v.push(...a, ...c, ...b, ...b, ...c, ...d); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
     led = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); groupe.add(led);
+  }
+  if (R.esp) {
+    // La carte, telle qu'elle se pose : circuit, prise USB et antenne
+    const q = R.esp, debout = q.mode === 'debout', L = S.espL, W = S.espW, h = S.espPcb;
+    for (const [c, x, y, z, l, w, e] of [['#23262b', 0, 0, 0, L, W, h], ['#c9ced6', L / 2 - 2.4, 0, h, 7.4, 9, 3.2], ['#3b4048', -1.5, 0, h, 5, 5, .9], ['#e0312b', -L / 2 + 1.6, 0, h, 1.8, 6, 1]]) {
+      const g = new THREE.BoxGeometry(l, w, e); g.translate(x, y, z + e / 2);
+      if (debout) { g.rotateX(-Math.PI / 2); g.translate(0, -2.35, W / 2 + .3); }
+      g.rotateZ(q.a * Math.PI / 180); g.translate(q.x, q.y, q.z);
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(c).convertSRGBToLinear(), roughness: .5 })); m.userData = { carte: 1 }; groupe.add(m);
+    }
   }
   if (R.litho) {
     // Ce que l'on voit au travers du couvercle allumé : la lumière traverse moins là où il est épais.
@@ -572,7 +591,7 @@ function scene3d() {
   halo.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0); halo.renderOrder = 5; groupe.add(halo);
   if (cible) cible.geometry.dispose(); cible = volumePlein();
   apparence(); montrerTrou();
-  const t = Math.hypot(W, H); if (Math.abs(t - taille) > taille * .12) { taille = t; cadrer(); } else voir();
+  const t = Math.hypot(largeurVue(), H); if (Math.abs(t - taille) > taille * .12) { taille = t; cadrer(); } else voir();
 }
 // Le décor en relief laisse passer moins de lumière, la gravure davantage : on teinte les faces avant selon leur hauteur.
 function ombres(t) {
@@ -584,14 +603,15 @@ function apparence() {
   const on = S.allumee && !pose3d, e = +$('eclate').value / 100;
   // Allumée : la pièce s'assombrit, la boîte n'est éclairée que par la lumière qui sort à l'avant.
   amb.intensity = on ? .22 : .75; sol.intensity = on ? .18 : .8; $('scene').classList.toggle('nuit', on);
-  const zc = Math.max(...R?.pieces?.filter(p => p.genre !== 'boite').map(p => p.z + p.dim[2]) || [S.prof]) + e * (S.prof + 15);
+  const zc = Math.max(...R?.pieces?.filter(p => p.genre === 'couvercle' || p.genre === 'decor').map(p => p.z + p.dim[2]) || [S.prof]) + e * (S.prof + 15);
   lumAvant.intensity = on ? 1.3 : 0; lumAvant.distance = (taille || 200) * 2.2; lumAvant.position.set(0, 0, zc + (taille || 200) * .35);
   for (const m of groupe.children) {
     if (m === halo) { m.visible = on; m.position.z = zc + .6; continue; }
     if (m === led) { m.visible = e > 0; m.material.color.set(on ? '#ffe14d' : '#fff4d6').convertSRGBToLinear(); continue; }
-    const p = m.userData, c = { boite: S.cBoite, couvercle: S.cCouv, decor: S.cDecor }[p.genre];
-    m.material.color.set(c).convertSRGBToLinear(); m.position.z = p.z + (p.genre === 'boite' ? 0 : e * (S.prof + 15));
-    if (p.genre !== 'boite' && (m.material.isMeshBasicMaterial || false) !== on) {       // éclairé par l'intérieur : couleur franche, sans ombrage
+    if (m.userData.carte) { m.visible = e > 0; continue; }
+    const p = m.userData, fixe = p.genre === 'boite' || p.genre === 'boitier' || p.genre === 'capot', c = { boitier: S.cBoite, capot: S.cBoite, boite: S.cBoite, couvercle: S.cCouv, decor: S.cDecor }[p.genre];
+    m.material.color.set(c).convertSRGBToLinear(); m.position.z = p.z + (p.genre === 'boite' || p.genre === 'boitier' ? 0 : e * (S.prof + 15));
+    if (!fixe && (m.material.isMeshBasicMaterial || false) !== on) {       // éclairé par l'intérieur : couleur franche, sans ombrage
       m.material.dispose(); m.material = new THREE[on ? 'MeshBasicMaterial' : 'MeshStandardMaterial']({ vertexColors: p.genre === 'couvercle' && !texLitho, ...(on ? {} : { roughness: .62, metalness: 0 }) });
     }
     if (p.genre === 'couvercle' && on && m.material.map !== texLitho) { m.material.map = texLitho; m.material.vertexColors = !texLitho; m.material.needsUpdate = true; }
@@ -784,7 +804,7 @@ function svgLed(k, part, repere) {
   const t = p => 'M' + p.map(q => q.map(v => v.toFixed(2)).join(' ')).join('L'), e = Math.max(S.rubanEp, 1.6 * k), bulle = (q, c, txt) => { const g = Math.max(4.4, txt.length * 2.6) * k; return `<g transform="translate(${q[0].toFixed(2)} ${q[1].toFixed(2)})"><rect x="${-g - k}" y="${-3.6 * k}" width="${2 * g + 2 * k}" height="${7.2 * k}" rx="${3.6 * k}" fill="${c}" stroke="#36091d" stroke-width="${.6 * k}"/><text text-anchor="middle" y="${1.8 * k}" font-size="${5 * k}" font-weight="700" fill="#36091d">${txt}</text></g>`; };
   let fil = '';
   if (R.fil && S.cable !== 'non') { const p = n(R.fil.p), q = R.fil.q ? n(R.fil.q) : p, l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, u = [p[0] + (p[0] - q[0]) / l * 7, p[1] + (p[1] - q[1]) / l * 7]; fil = `<path d="M${P[0]}L${q}${R.fil.q ? 'L' + u : ''}" fill="none" stroke="#e0218a" stroke-width="${Math.min(S.cableD, 4)}" stroke-dasharray="3 1.5"/>${R.fil.q ? '' : `<circle cx="${p[0]}" cy="${p[1]}" r="${S.cableD / 2}" fill="#e0218a"/>`}`; }
-  return `<path d="${chemin(R.contour, n)}" fill-rule="evenodd" fill="${S.cBoite}"/><path d="${chemin(R.cavite, n)}" fill-rule="evenodd" fill="#fff"/>${R.passages.map(g => `<path d="${chemin(g, n)}" fill="#ffc9d6"/>`).join('')}${fil}`
+  return `<path d="${chemin(R.contour, n)}" fill-rule="evenodd" fill="${S.cBoite}"/><path d="${chemin(R.cavite, n)}" fill-rule="evenodd" fill="#fff"/>${R.passages.map(g => `<path d="${chemin(g, n)}" fill="#ffc9d6"/>`).join('')}${R.esp?.sol ? `<path d="${chemin(R.esp.sol, n)}" fill="#23262b"/><text x="${R.esp.x}" y="${-R.esp.y}" transform="rotate(${-(((R.esp.a + 90) % 180 + 180) % 180 - 90)} ${R.esp.x} ${-R.esp.y})" text-anchor="middle" dominant-baseline="central" font-size="5" font-weight="700" fill="#fff">ESP32</text>` : ''}${fil}`
     + `<path d="${t(P)}" fill="none" stroke="#e7c9cf" stroke-width="${e}" stroke-linejoin="round"/><path d="${t(fait)}" fill="none" stroke="#ffc400" stroke-width="${e}" stroke-linejoin="round"/>${marq.join('')}${bulle(P[0], '#9be7a8', 'Début')}${part >= 1 ? bulle(P[P.length - 1], '#ffb3a1', 'Fin') : `<circle cx="${ici[0]}" cy="${ici[1]}" r="${3 * k}" fill="#e0218a" stroke="#fff" stroke-width="${k * .8}"/>`}`;
 }
 function bornesLed() { let a = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of R.contour.flat()) a = [Math.min(a[0], x), Math.min(a[1], -y), Math.max(a[2], x), Math.max(a[3], -y)]; return a; }

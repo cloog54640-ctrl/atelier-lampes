@@ -4,6 +4,8 @@ Outil web pour concevoir des lampes LED à imprimer en 3D, à partir d'un préno
 
 Les prénoms composés (« Jean-Pierre », « Marie Lou ») peuvent être mis sur une ligne ou l'un au-dessus de l'autre.
 
+Un support pour carte ESP32 (réglé pour l'ESP32-C3 SuperMini) est placé dans la première lettre ; s'il n'y a pas la place, un petit boîtier à part est ajouté.
+
 ## Utilisation
 
 Le site est statique : rien à installer ni à compiler. Il doit être servi par un serveur web, par exemple GitHub Pages. Ouvrir `index.html` par un double-clic ne suffit pas, car les navigateurs bloquent alors les modules JavaScript.

@@ -6,7 +6,7 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const longueur = p => { let s = 0; for (let i = 1; i < p.length; i++) s += dist(p[i], p[i - 1]); return s; };
 
 /** Remplit une grille à partir de plusieurs groupes de polygones (réunis). */
-function grille(groupes) {
+export function grille(groupes) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const g of groupes) for (const p of g) for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const c = Math.max(.7, Math.sqrt((x1 - x0) * (y1 - y0) / 140000)), W = Math.ceil((x1 - x0) / c) + 5, H = Math.ceil((y1 - y0) / c) + 5, g = new Uint8Array(W * H);
@@ -21,7 +21,7 @@ function grille(groupes) {
 }
 
 /** Distance approchée au bord, en cellules. */
-function profondeur(g, W, H) {
+export function profondeur(g, W, H) {
   const d = new Float32Array(W * H), R = Math.SQRT2;
   for (let i = 0; i < d.length; i++) d[i] = g[i] ? 1e6 : 0;
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (d[i]) d[i] = Math.min(d[i], d[i - 1] + 1, d[i - W] + 1, d[i - W - 1] + R, d[i - W + 1] + R); }
