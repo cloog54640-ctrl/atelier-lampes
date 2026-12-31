@@ -9,7 +9,7 @@ const CLE = 'atelier-lampes-1';
 
 /* ---------- Réglages ---------- */
 const DEFAUT = {
-  v: 3, mode: 'texte', texte: 'Lucie', police: 'fredoka', mesPolices: [], catalogue: [], forme: 'cloche', style: 'lettres',
+  v: 4, mode: 'texte', texte: 'Lucie', police: 'fredoka', mesPolices: [], catalogue: [], forme: 'cloche', style: 'lettres',
   dispo: 'ligne', tailles: 'meme', aligne: 'centre', inter: -4, interC: 5, liens: 3, tiret: false,
   haut: 110, prof: 40, gras: 0, marge: 7, chev: 4, esp: 0, barre: false, barreH: 14, pont: 10, pontBoite: true, pontRetrait: 0, boucher: false,
   boite: 'ensemble', paroi: 2, fond: 2, cloisons: false, passages: true,
@@ -20,7 +20,7 @@ const DEFAUT = {
   cable: 'debut', cableFace: 'cote', cableZ: 0, cables: {}, cableD: 6, accroche: '0', ruban: 10, plateau: '330x320x325', plateauX: 330, plateauY: 320, plateauZ: 325,
   seuil: 128, inverse: false, trace: null, contour: [], decors: {},
   cBoite: '#f04a6b', cCouv: '#fff4d6', cDecor: '#c4164f', allumee: true,
-  litho: false, lithoImg: null, lithoZoom: 100, lithoX: 0, lithoY: 0, lithoRot: 0, lithoLum: 0, lithoCont: 100, lithoInv: false, lithoMin: .8, lithoMax: 3, lithoBord: 1.5,
+  litho: false, lithoImg: null, lithoZoom: 100, lithoX: 0, lithoY: 0, lithoRot: 0, lithoLum: 0, lithoCont: 100, lithoInv: false, lithoMin: .6, lithoMax: 2.4, lithoBord: 1.5, lithoFace: 'dehors', lithoFin: 'fine', lithoImp: 'debout', lithoSocle: true,
   parMode: { forme: { haut: 150, gras: 0 }, dessin: { haut: 150, gras: 0 } }   // hauteur et épaississement propres à chaque mode
 };
 const SECTIONS = [
@@ -82,10 +82,14 @@ const SECTIONS = [
     ['r', 'lithoLum', 'Luminosité', -50, 50, 1, '%', S => S.litho && S.lithoImg],
     ['r', 'lithoCont', 'Contraste', 40, 250, 1, '%', S => S.litho && S.lithoImg],
     ['k', 'lithoInv', 'Négatif', S => S.litho && S.lithoImg],
+    ['c', 'lithoFace', 'Côté du relief', [['dehors', 'Vers l\'extérieur, net vu de face'], ['dedans', 'Vers l\'intérieur, face avant lisse']], S => S.litho],
+    ['c', 'lithoImp', 'Impression du couvercle', [['debout', 'Debout, plus fin'], ['plat', 'À plat']], S => S.litho],
+    ['k', 'lithoSocle', 'Socle détachable pour tenir debout', S => S.litho && S.lithoImp === 'debout'],
+    ['c', 'lithoFin', 'Finesse', [['fine', 'Fine (0,25 mm), calculée au téléchargement'], ['normal', 'Rapide (0,45 mm)']], S => S.litho],
     ['r', 'lithoMin', 'Épaisseur au plus clair', .4, 2.5, .1, 'mm', S => S.litho],
     ['r', 'lithoMax', 'Épaisseur au plus sombre', 1.2, 6, .1, 'mm', S => S.litho],
     ['r', 'lithoBord', 'Cadre plein au bord', 0, 6, .1, 'mm', S => S.litho],
-    ['p', 'lithoNote', 'Imprimez le couvercle en PLA blanc, remplissage 100 %, couches de 0,12 mm. Les traits du décor deviennent des lignes sombres.', S => S.litho]]],
+    ['p', 'lithoNote', 'PLA blanc, remplissage 100 %, couches de 0,1 à 0,12 mm. Debout : ajoutez une bordure (brim) de 5 mm, puis détachez le socle et poncez les attaches. Gardez les LED à 2 cm au moins du couvercle. Les traits du décor deviennent des lignes sombres.', S => S.litho]]],
   ['Câble et fixation', true, [
     ['c', 'cable', 'Sortie du câble', [['debut', 'Au départ du ruban (1re lettre)'], ['bas', 'Au plus bas'], ['arriere', 'À l\'arrière'], ['gauche', 'À gauche'], ['droite', 'À droite'], ['manuel', 'Placer moi-même'], ['non', 'Aucune']]],
     ['c', 'cableFace', 'Le câble sort', [['cote', 'Par le côté'], ['dos', 'Par le dos']], S => S.cable === 'manuel'],
@@ -104,6 +108,7 @@ const etatPage = window.claude?.hot;
 function charger(d) {
   if (!d || typeof d !== 'object') return;
   if (!d.v && d.plateau === '220x220x250') { d = { ...d }; for (const k of ['plateau', 'plateauX', 'plateauY', 'plateauZ']) delete d[k]; }   // ancien plateau par défaut
+  if ((d.v || 0) < 4 && d.lithoMin === .8 && d.lithoMax === 3) d = { ...d, lithoMin: .6, lithoMax: 2.4 };   // anciens réglages par défaut, trop épais
   if ((d.v || 0) < 3 && d.cable === 'bas') d = { ...d, cable: 'debut' };
   if (d.maPolice?.b64) d = { ...d, mesPolices: [{ id: 'perso-0', ...d.maPolice }], police: d.police === 'perso' ? 'perso-0' : d.police };
   for (const k in DEFAUT) if (k !== 'v' && k in d && (DEFAUT[k] === null || typeof d[k] === typeof DEFAUT[k])) S[k] = d[k];
@@ -391,9 +396,17 @@ function source() {
 /* ---------- Calcul ---------- */
 let R = null, pret = false, tCalc = 0, relance = false;
 function demander() { if (!pret) return; clearTimeout(tCalc); tCalc = setTimeout(calculer, 120); }
+const entrees = () => ({ police: S.mode === 'texte' ? police(S.police) : null, forme: source(), decor: decor(), cable: S.cables[cleDecor()], litho: lithoDonnees() });
+/** Pièces à enregistrer : recalculées en finesse fine quand une lithophanie le demande. */
+async function piecesFinales() {
+  if (!(S.litho && lithoBase && S.lithoFin === 'fine')) return R.pieces;
+  dire('Préparation de la lithophanie en finesse fine…'); await new Promise(ok => setTimeout(ok, 30));
+  try { return construire({ ...S, accroche: +S.accroche }, entrees()).pieces; } catch (e) { console.error(e); return R.pieces; }
+}
 function calculer() {
   let r;
-  try { r = construire({ ...S, accroche: +S.accroche }, { police: S.mode === 'texte' ? police(S.police) : null, forme: source(), decor: decor(), cable: S.cables[cleDecor()], litho: lithoDonnees() }); }
+  // L'aperçu se calcule en finesse rapide ; la finesse fine est calculée au moment du téléchargement.
+  try { r = construire({ ...S, accroche: +S.accroche, lithoFin: 'normal' }, entrees()); }
   catch (e) {
     console.error(e);
     // Moteur arrêté (mémoire épuisée) : on en démarre un neuf et on recommence une fois.
@@ -432,8 +445,8 @@ async function enregistrer(filename, data) {
   catch (e) { dire({ declined: 'Téléchargement annulé.', rate_limited: 'Une demande est déjà ouverte. Attendez un instant puis réessayez.', host_unavailable: 'Cette application ne peut pas enregistrer de fichier. Ouvrez la page dans un navigateur.' }[e?.code] || 'Le fichier n\'a pas pu être enregistré ici.'); }
 }
 const nomPiece = p => `${base()}_${propre(p.id)}.stl`;
-$('pieces').onclick = e => { const b = e.target.closest('button'); if (b) { const p = R.pieces[b.dataset.i]; enregistrer(nomPiece(p), new Blob([stl(p.export)])); } };
-$('zip').onclick = () => enregistrer(`lampe_${base()}.zip`, zip(R.pieces.map(p => [nomPiece(p), stl(p.export)])));
+$('pieces').onclick = async e => { const b = e.target.closest('button'); if (!b) return; const id = R.pieces[b.dataset.i].id, p = (await piecesFinales()).find(q => q.id === id) || R.pieces[b.dataset.i]; enregistrer(nomPiece(p), new Blob([stl(p.export)])); };
+$('zip').onclick = async () => enregistrer(`lampe_${base()}.zip`, zip((await piecesFinales()).map(p => [nomPiece(p), stl(p.export)])));
 $('bSauver').onclick = () => dl ? enregistrer(`projet_${base()}.json`, JSON.stringify({ ...S, mesPolices: S.mesPolices.filter(p => p.id === S.police) })) : dire('Enregistrement indisponible dans cet affichage.');
 $('bOuvrir').onclick = () => $('fProjet').click();
 $('fProjet').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.mode) throw 0; repartir(d); dire('Projet ouvert.'); } catch { dire('Ce fichier n\'est pas un projet de l\'atelier.'); } };

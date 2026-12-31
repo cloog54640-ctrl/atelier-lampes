@@ -413,11 +413,11 @@ function lithoEpaisseur(L, S, B) {
 }
 
 /** Plaque en relief sur la face intérieure (z de f - épaisseur à f), face extérieure plate, découpée à la forme du couvercle. */
-function lithoPlaque(plat, ep, f) {
+function lithoPlaque(plat, ep, f, S) {
   const b = plat.bounds(), x0 = b.min[0] - .5, y0 = b.min[1] - .5, W = b.max[0] - x0 + .5, H = b.max[1] - y0 + .5;
-  const c = Math.max(.3, Math.sqrt(W * H / 100000)), nx = Math.ceil(W / c) + 1, ny = Math.ceil(H / c) + 1, n = nx * ny;
-  const v = new Float32Array((n + 1 + 2 * (nx + ny)) * 3), t = [];
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i, x = x0 + i * c, y = y0 + j * c; v.set([x, y, f - ep(x, y)], 3 * k); }
+  const c = Math.max(S.lithoFin === 'fine' ? .25 : .45, Math.sqrt(W * H / (S.lithoFin === 'fine' ? 320000 : 110000))), nx = Math.ceil(W / c) + 1, ny = Math.ceil(H / c) + 1, n = nx * ny;
+  const v = new Float32Array((n + 1 + 2 * (nx + ny)) * 3), t = [], dehors = S.lithoFace === 'dehors', zp = dehors ? 0 : f;   // zp : face plate
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i, x = x0 + i * c, y = y0 + j * c; v.set([x, y, dehors ? ep(x, y) : f - ep(x, y)], 3 * k); }
   // Dessous : grille en relief, normales vers le bas
   for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b2 = a + 1, d = a + nx, e = d + 1; t.push(a, d, b2, b2, d, e); }
   // Tour du bord, dans le sens direct vu du dessus
@@ -426,13 +426,14 @@ function lithoPlaque(plat, ep, f) {
   for (let j = 0; j < ny - 1; j++) tour.push(j * nx + nx - 1);
   for (let i = nx - 1; i > 0; i--) tour.push((ny - 1) * nx + i);
   for (let j = ny - 1; j > 0; j--) tour.push(j * nx);
-  const haut = tour.map((k, q) => { v.set([v[3 * k], v[3 * k + 1], f], 3 * (n + 1 + q)); return n + 1 + q; });
-  v.set([x0 + (nx - 1) * c / 2, y0 + (ny - 1) * c / 2, f], 3 * n);
+  const haut = tour.map((k, q) => { v.set([v[3 * k], v[3 * k + 1], zp], 3 * (n + 1 + q)); return n + 1 + q; });
+  v.set([x0 + (nx - 1) * c / 2, y0 + (ny - 1) * c / 2, zp], 3 * n);
   tour.forEach((k, q) => {
     const k2 = tour[(q + 1) % tour.length], h = haut[q], h2 = haut[(q + 1) % tour.length];
     t.push(k, k2, h2, k, h2, h);                                                          // flancs
     t.push(n, h, h2);                                                                     // dessus, en éventail
   });
+  if (dehors) for (let i = 0; i < t.length; i += 3) [t[i + 1], t[i + 2]] = [t[i + 2], t[i + 1]];   // relief au-dessus : tout s'inverse
   const m = new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: v, triVerts: new Uint32Array(t) }));
   sac.push(m);
   return m.intersect(M.Manifold.extrude(plat, f));
@@ -527,6 +528,22 @@ function boitierEsp(S, x, y) {
       { id: 'capot_esp32', nom: 'Capot ESP32', genre: 'capot', m: c.translate(o), z: H, imp: q => q.rotate([180, 0, 0]).translate([0, 0, p]) }],
     esp: { mode: 'boitier', x: x + p + l / 2 + .2, y: y + p + cy, a: 180, z: p - .3 + 2 }
   };
+}
+
+/**
+ * Socle pour imprimer un couvercle debout : une bande de 5 mm sous la pièce, qui remplit aussi les creux du bas,
+ * séparée de 0,3 mm et tenue par de fines attaches tous les 12 mm. Posé sur la face plate, plus mince que le couvercle.
+ */
+function socle(plat, z0) {
+  const b = plat.bounds(), y0 = b.min[1], h = 4, g = .3, e = .6;
+  const cadre = plan([[[b.min[0] - 2, y0 - 5], [b.max[0] + 2, y0 - 5], [b.max[0] + 2, y0 + h], [b.min[0] - 2, y0 + h]]]);
+  let pied = cadre.subtract(dec(plat, g));
+  pied = union(pied.decompose().filter(c => c.bounds().min[1] < y0 - 4.5));                // pas de morceaux coincés dans les lettres
+  if (rien(pied)) return null;
+  const n = Math.max(2, Math.ceil((b.max[0] - b.min[0]) / 12)), pas = (b.max[0] - b.min[0]) / n, bandes = [];
+  for (let i = 0; i <= n; i++) { const x = b.min[0] + i * pas; bandes.push([[x - .6, y0 - 5], [x + .6, y0 - 5], [x + .6, y0 + h], [x - .6, y0 + h]]); }
+  const attaches = plan(bandes).intersect(dec(plat, g + .5)).subtract(dec(plat, -e)).intersect(dec(pied, .5)).intersect(cadre);
+  return M.Manifold.extrude(pied.add(attaches), e).translate([0, 0, z0]);
 }
 
 /* ---------- Assemblage ---------- */
@@ -715,7 +732,7 @@ export function construire(S, R) {
       const base = pose ? pl : dec(feuil, -jeu).intersect(pl);
       if (rien(base)) { al.push(['info', `« ${nomIle || noms[i] || 'Cette forme'} » est trop fin pour recevoir un couvercle.`]); return; }
       const plat = garder(lisser(base), 4); morceaux += plat.decompose().length;
-      let m = litho ? lithoPlaque(plat, ep, f) : Ex(plat, f), m2 = null;
+      let m = litho ? lithoPlaque(plat, ep, f, S) : Ex(plat, f), m2 = null;
       if (litho && S.lithoBord > 0) { const k = plat.subtract(dec(plat, -S.lithoBord)); if (!rien(k)) m = m.add(Ex(k, f)); }
       if (pose) {
         const ext = dec(cav.intersect(pl), -jeu), lev = ext.subtract(dec(ext, -1.6));
@@ -738,11 +755,17 @@ export function construire(S, R) {
         }
       }
       // À l'impression, un couvercle à lèvre se pose face visible sur le plateau.
-      const retour = (pose || litho) && zh === f, z = pose ? H : trouHaut + .1, n = (parCouv ? suf(i) : '') + sufIle;
-      const imp = retour ? x => x.rotate([180, 0, 0]).translate([0, 0, f]) : x => x.translate([0, 0, pose ? 4 : 0]);
+      const retour = (pose || (litho && S.lithoFace !== 'dehors')) && zh === f, z = pose ? H : trouHaut + .1, n = (parCouv ? suf(i) : '') + sufIle;
+      let imp = retour ? x => x.rotate([180, 0, 0]).translate([0, 0, f]) : x => x.translate([0, 0, pose ? 4 : 0]);
+      if (litho && S.lithoImp === 'debout') {
+        // Debout : le bas du couvercle sur le plateau, et un socle détachable qui le tient droit.
+        const pd = S.lithoSocle ? socle(plat, S.lithoFace === 'dehors' ? 0 : f - Math.min(.6, S.lithoMin)) : null, bas = plat.bounds().min[1] - (pd ? 5 : 0);
+        imp = x => (pd ? x.add(pd) : x).rotate([90, 0, 0]).translate([0, 0, -bas]);
+      }
       pieces.push({ id: 'couvercle' + n, nom: nomIle ? `Couvercle ${nomIle}` : parCouv ? `Couvercle ${noms[i]}` : 'Couvercle', genre: 'couvercle', m, z, imp, support: pose && !retour });
       if (m2) pieces.push({ id: 'decor' + n, nom: nomIle ? `Décor ${nomIle}` : parCouv ? `Décor ${noms[i]}` : 'Décor', genre: 'decor', m: m2, z, imp });
     });
+    if (litho && pose && S.lithoFace === 'dehors') al.push(['info', 'Couvercle emboîté avec relief à l\'extérieur : la lèvre et le relief sont sur deux faces opposées, il faudra des supports. Le couvercle encastré s\'imprime sans.']);
     if (pieces.some(p => p.support)) al.push(['info', 'Un couvercle à lèvre avec décor en relief demande des supports. Le couvercle encastré, ou un décor gravé, s\'imprime sans.']);
     if (!pose && morceaux > plaques.length && !parCouv) al.push(['info', `Le couvercle encastré sort en ${morceaux - plaques.length + 1} morceaux, car certains traits sont trop fins. Épaississez, ou choisissez le couvercle emboîté.`]);
 
@@ -751,7 +774,7 @@ export function construire(S, R) {
     // Maillages et mesures
     const [px, py] = [S.plateauX, S.plateauY];
     for (const p of pieces) {
-      p.m = p.m.simplify(.004);                     // fusionne les sommets quasi confondus avant l'arrondi des STL
+      p.m = p.m.simplify(p.genre === 'couvercle' ? .012 : .004);                     // fusionne les sommets quasi confondus avant l'arrondi des STL
       p.apercu = maille(p.m); p.volume = p.m.volume() / 1000;
       const e = p.imp ? p.imp(p.m) : p.m;
       p.export = p.imp ? maille(e) : p.apercu;
@@ -782,7 +805,10 @@ function tient(pts, X, Y) {
 /** Triangles non indexés, 9 nombres par triangle. */
 function maille(m) {
   const g = m.getMesh(), n = g.numProp, v = g.vertProperties, t = g.triVerts, o = new Float32Array(t.length * 3);
-  for (let i = 0; i < t.length; i++) { const k = t[i] * n; o[3 * i] = v[k]; o[3 * i + 1] = v[k + 1]; o[3 * i + 2] = v[k + 2]; }
+  // Sommets dédoublés par la bibliothèque : on les recolle, sinon le STL a des arêtes ouvertes.
+  const recolle = new Map(), de = g.mergeFromVert || [], vers = g.mergeToVert || [];
+  for (let i = 0; i < de.length; i++) recolle.set(de[i], vers[i]);
+  for (let i = 0; i < t.length; i++) { const k = (recolle.get(t[i]) ?? t[i]) * n; o[3 * i] = v[k]; o[3 * i + 1] = v[k + 1]; o[3 * i + 2] = v[k + 2]; }
   return o;
 }
 
